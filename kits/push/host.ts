@@ -9,6 +9,7 @@ import { FcmClient, readServiceAccount, safeEndpoint } from "./fcm.js";
 import {
   ATTENDED_COMMAND,
   NOTIFICATIONS_EXTENSION_ID,
+  PUSH_ATTENTION_KEY,
   PUSH_AWAY_KEY,
   PUSH_CONTENT_KEY,
   PUSH_EXTENSION_ID,
@@ -292,8 +293,7 @@ export function createPushHostExtension(options: PushHostOptions = {}): HostExte
        * click or touch within the away time), nor what they silenced (Notifications Kit's switches and
        * quiet hours). `later` is when to ask again; without Notifications Kit nobody can say, so the phone hears.
        */
-      const reach = async (threadId: string, kind: PushKind, retry: boolean): Promise<{ send: boolean; laterMs?: number }> => {
-        const minutes = readAwayMinutes((await services.settings?.().catch(() => undefined))?.values[PUSH_AWAY_KEY]);
+      const reach = async (threadId: string, kind: PushKind, retry: boolean, minutes: number): Promise<{ send: boolean; laterMs?: number }> => {
         const awayAfterMs = minutes * 60_000;
         let answer: { attended?: unknown; muted?: unknown; awayInMs?: unknown; unseen?: unknown } | undefined;
         try {
@@ -328,14 +328,19 @@ export function createPushHostExtension(options: PushHostOptions = {}): HostExte
         if (thread?.parentThreadId) return;
         const targets = reachable();
         if (targets.length === 0) return;
-        if (since === undefined) clearTimeout(waiting.get(threadId)?.timer);
-        const decision = await reach(threadId, kind, since !== undefined);
+        const settings = await services.settings?.().catch(() => undefined);
+        if (kind === "completed" && settings?.options[PUSH_ATTENTION_KEY] === true) return;
+        if (since === undefined) {
+          clearTimeout(waiting.get(threadId)?.timer);
+          waiting.delete(threadId);
+        }
+        const decision = await reach(threadId, kind, since !== undefined, readAwayMinutes(settings?.values[PUSH_AWAY_KEY]));
         if (decision.laterMs !== undefined) wait(threadId, kind, text, decision.laterMs, since ?? now());
         if (!decision.send) return;
         const last = lastPushed.get(threadId);
         if (last !== undefined && now() - last < debounceMs) return;
         lastPushed.set(threadId, now());
-        const content = readPushContent((await services.settings?.().catch(() => undefined))?.values[PUSH_CONTENT_KEY]);
+        const content = readPushContent(settings?.values[PUSH_CONTENT_KEY]);
         let said = text;
         if (content === "excerpt" && (kind === "completed" || kind === "failed") && thread) {
           said = lastAgentText(await thread.transcript().catch(() => []));

@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { Monitor, Moon, Palette, Sun } from "lucide-react";
 import type { UiModel, UiRuntimeCatalog } from "../../shared/contracts";
 import { ProviderIconStack, providerLabel } from "../components/ProviderIconStack";
-import { billingBadge, formatTokens, modelKey, offeringKey } from "../components/model-offerings";
+import { billingBadge, formatTokens, modelKey, offeringKey, orderedPositions } from "../components/model-offerings";
 import { modelDisplayName } from "../../shared/model-preferences";
 import type { PaletteItem, RuntimeModels, WorkbenchActions } from "../extension-system";
 import type { PreferencesStore } from "../preferences";
@@ -96,12 +96,13 @@ export async function modelItems(preferences: PreferencesStore, actions: Workben
     const hidden = new Set(modelPreferences[backend.kind]?.hidden);
     const current = (model: UiModel) => backend.kind === home && inUse?.provider === model.provider && inUse.id === model.id;
     const models = (catalog?.models ?? []).filter((model) => !hidden.has(modelKey(model)) || current(model));
+    const positions = orderedPositions(models, modelPreferences[backend.kind]?.order);
     const starred = (model: UiModel) => (favourites.has(offeringKey(backend.kind, model)) ? 0 : 1);
     return models
-      .sort((a, b) => starred(a) - starred(b))
+      .sort((a, b) => starred(a) - starred(b) || positions.get(modelKey(a))! - positions.get(modelKey(b))!)
       .map((model): PaletteItem => {
         // As the picker's detail line has it: how it is paid, and its context.
-        const detail = [billingBadge(model)?.label, model.contextWindow ? formatTokens(model.contextWindow) : undefined].filter(Boolean).join(" · ");
+        const detail = [model.releasedAt, billingBadge(model)?.label, model.contextWindow ? formatTokens(model.contextWindow) : undefined].filter(Boolean).join(" · ");
         return {
           id: offeringKey(backend.kind, model),
           label: modelDisplayName(model, modelPreferences[backend.kind]),

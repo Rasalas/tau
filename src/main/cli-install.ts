@@ -205,6 +205,8 @@ export interface CliMaintenanceOptions {
   findCommand(name: string): string | undefined;
   /** Where the newest versions are cached (`latest-version.json` in the kit's state folder). */
   cacheFile: string;
+  /** Shared start of the requested check, including other accounts of the same CLI. */
+  checkedSince?: number;
   env?: NodeJS.ProcessEnv;
   /** The instance's own additions to the environment. */
   commandEnv?: Record<string, string>;
@@ -228,7 +230,12 @@ export async function cliMaintenance(options: CliMaintenanceOptions): Promise<Ru
     ...(options.platform ? { platform: options.platform } : {}),
     ...(options.home ? { home: options.home } : {}),
   });
-  const latestOptions = { cacheFile: options.cacheFile, ...(options.env ? { env: options.env } : {}), ...(options.fetch ? { fetch: options.fetch } : {}) };
+  const latestOptions = {
+    cacheFile: options.cacheFile,
+    ...(options.checkedSince !== undefined ? { checkedSince: options.checkedSince } : {}),
+    ...(options.env ? { env: options.env } : {}),
+    ...(options.fetch ? { fetch: options.fetch } : {}),
+  };
   const npm = options.spec.npm;
   const npmLatest = npm ? await npmLatestVersion(npm, latestOptions) : undefined;
   const homebrew = install.method === "homebrew-cask" || install.method === "homebrew-formula";

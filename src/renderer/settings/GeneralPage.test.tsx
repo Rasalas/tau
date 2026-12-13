@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, render, screen, within } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import { TestProviders } from "../test-support/test-providers";
 import { GeneralPage } from "./GeneralPage";
@@ -8,6 +8,14 @@ import { SettingRow } from "./settings-layout";
 afterEach(cleanup);
 
 describe("Settings → General", () => {
+  it("can turn off resizing on this client", () => {
+    render(<TestProviders><GeneralPage themeHere={false} /></TestProviders>);
+    const resize = screen.getByRole("switch", { name: "Resize large images" });
+    expect(resize.getAttribute("aria-checked")).toBe("true");
+    fireEvent.click(resize);
+    expect(resize.getAttribute("aria-checked")).toBe("false");
+  });
+
   it("draws the composer and the transcript in cards, and a kit's rows in the cards they name", () => {
     render(<TestProviders><GeneralPage themeHere={false} sections={[
       { id: "kit.trace", card: "threads", order: 30, Component: () => <SettingRow title="Trace tabs" /> },

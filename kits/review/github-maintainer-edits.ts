@@ -19,7 +19,8 @@ const record = (value: unknown): Record<string, unknown> => value && typeof valu
 
 /** The shared PR authors/capabilities GraphQL response. */
 export function parseMaintainerAccess(data: Record<string, unknown>): Partial<PullRequestDetail> {
-  const pull = record(record(data.repository).pullRequest);
+  const repository = record(data.repository);
+  const pull = record(repository.pullRequest);
   const head = record(pull.headRepository);
   const viewer = record(data.viewer).login;
   // viewerCanUpdate also covers upstream maintainers. The fork owner must
@@ -32,6 +33,7 @@ export function parseMaintainerAccess(data: Record<string, unknown>): Partial<Pu
     ...(typeof pull.maintainerCanModify === "boolean" ? { maintainerCanModify: pull.maintainerCanModify } : {}),
     ...(typeof pull.viewerCanUpdate === "boolean" ? { viewerCanUpdate: pull.viewerCanUpdate } : {}),
     ...(pull.state === "OPEN" ? { state: "open" as const } : pull.state === "CLOSED" ? { state: "closed" as const } : pull.state === "MERGED" ? { state: "merged" as const } : {}),
+    ...(repository.viewerPermission === "READ" || repository.viewerPermission === "TRIAGE" ? { approvalAdvisory: true } : {}),
     viewerCanAllowMaintainerEdits: permitted,
   };
 }

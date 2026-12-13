@@ -275,10 +275,10 @@ export function createGrokHostExtension(options: GrokHostExtensionOptions = {}):
           },
           composerCommands: () => [],
           version: () => versionOf(id),
-          maintenance: async (): Promise<RuntimeToolMaintenance | undefined> => {
+          maintenance: async (request): Promise<RuntimeToolMaintenance | undefined> => {
             if (!locate(id)) return undefined;
             const { path, version } = await cli(id);
-            return cliMaintenance({ tool: "grok", path, ...(version ? { installed: version } : {}), spec: { homebrew: { casks: ["grok-build"] } }, findCommand: (name) => services.findCommand(name), cacheFile: join(services.stateDir, "package-versions.json"), env, ...(options.fetch ? { fetch: options.fetch } : {}), home: homedir() });
+            return cliMaintenance({ ...request, tool: "grok", path, ...(version ? { installed: version } : {}), spec: { homebrew: { casks: ["grok-build"] } }, findCommand: (name) => services.findCommand(name), cacheFile: join(services.stateDir, "package-versions.json"), env, ...(options.fetch ? { fetch: options.fetch } : {}), home: homedir() });
           },
           programKey: () => executableFingerprint(locate(id)),
           newThreadCatalog: () => newThreadCatalog(id),

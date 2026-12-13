@@ -41,6 +41,13 @@ function renderSection(options: { state?: UiRuntimeToolsState; owner?: boolean }
 }
 
 describe("Settings → Runtimes → Agent tools (K124)", () => {
+  it("shows model freshness separately from the optional program updates", async () => {
+    renderSection({ state: { ...STATE, automatic: false, modelCatalog: { state: "stale", checkedAt: 12345 } } });
+    expect(await screen.findByText("Model catalog")).toBeTruthy();
+    expect(screen.getByText(/Using the last available data/u).textContent).toContain("Last successful check");
+    expect(screen.getByText("Every 6 hours")).toBeTruthy();
+  });
+
   it("lists each program with its source and command, a failed run with its output, and turns updating on", async () => {
     const { runtimeTools } = renderSection();
     expect(await screen.findByText("Keep agent tools up to date")).toBeTruthy();

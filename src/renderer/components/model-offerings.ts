@@ -48,11 +48,11 @@ export function offeringKey(runtime: ThreadBackendKind | undefined, model: { pro
 
 /** Offerings of the same model share this: the id without a provider prefix, variant or date. */
 export function modelFamily(model: { id: string }): string {
-  return model.id.slice(model.id.lastIndexOf("/") + 1).replace(/\[[^\]]*\]$/u, "").replace(/-\d{8}$/u, "").toLowerCase();
+  return model.id.slice(model.id.lastIndexOf("/") + 1).replace(/\[[^\]]*\]$/u, "").replace(/-(?:\d{8}|\d{4}-\d{2}-\d{2})$/u, "").toLowerCase();
 }
 
-function normalize(value: string): string {
-  return value.toLowerCase().replace(/[_\s]+/gu, " ").trim();
+export function normalizeModelSearch(value: string): string {
+  return value.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[_\s]+/gu, " ").trim();
 }
 
 /** Lower is better; undefined when `token` is not in `field`. */
@@ -83,16 +83,18 @@ function looselyContains(field: string, token: string): boolean {
  * counts before the id, the id before provider and runtime.
  */
 export function searchScore(offering: Offering, query: string, providerName: (provider: string) => string = (provider) => provider): number | undefined {
-  const tokens = normalize(query).split(" ");
+  const tokens = normalizeModelSearch(query).split(" ");
   if (!tokens[0]) return 0;
-  const fields = [
-    offering.model.name,
-    offering.model.id,
+  const providers = [
     providerName(offering.model.provider),
     offering.model.provider,
     offering.runtimeLabel,
-    offering.name ?? "",
-  ].map(normalize);
+    offering.runtime,
+    offering.runtime === "antigravity" ? "agy" : "",
+  ].map(normalizeModelSearch);
+  const fields = [normalizeModelSearch(offering.model.name), normalizeModelSearch(offering.model.id), ...providers, normalizeModelSearch(offering.name ?? "")];
+  // Treat an exact provider or runtime query equally for all of its models.
+  if (providers.includes(tokens.join(" "))) return offering.favourite ? -24 : 0;
   let score = 0;
   for (const token of tokens) {
     const best = fields.reduce((minimum, field, index) => Math.min(minimum, scoreField(field, token, index * 10) ?? Infinity), Infinity);
@@ -123,6 +125,15 @@ function compareNames(a: Offering, b: Offering): number {
   return a.model.name.localeCompare(b.model.name) || a.runtimeLabel.localeCompare(b.runtimeLabel);
 }
 
+type ModelAge = Pick<UiModel, "releasedAt" | "availableSince">;
+
+function newest(a: ModelAge, b: ModelAge): number {
+  const x = a.releasedAt ?? "";
+  const y = b.releasedAt ?? "";
+  if (!x && !y) return (b.availableSince ?? 0) - (a.availableSince ?? 0);
+  return x === y ? 0 : x < y ? 1 : -1;
+}
+
 /** A comparator for `sort`; `relevance` keeps the order it is given (a score or the catalog's). */
 export function offeringComparator(sort: OfferingSort): (a: Offering, b: Offering) => number {
   switch (sort) {
@@ -137,11 +148,7 @@ export function offeringComparator(sort: OfferingSort): (a: Offering, b: Offerin
     case "context":
       return (a, b) => (b.model.contextWindow ?? -1) - (a.model.contextWindow ?? -1) || compareNames(a, b);
     case "newest":
-      return (a, b) => {
-        const dateA = a.model.releasedAt ?? "";
-        const dateB = b.model.releasedAt ?? "";
-        return dateA === dateB ? compareNames(a, b) : dateA < dateB ? 1 : -1;
-      };
+      return (a, b) => newest(a.model, b.model) || compareNames(a, b);
     default:
       return () => 0;
   }
@@ -176,7 +183,7 @@ export function filterCount(filters: OfferingFilters): number {
 
 /**
  * Search results across runtimes: the offerings that match, best first by
- * `sort` (by score when `relevance`). On a tie the runtime on hand
+ * `sort` (by score when `relevance`). On a tie, prefer recent releases, then the runtime on hand
  * (`preferred`) goes first, then the order the runtime lists them in (newest first for most). `modelEntries` groups these into model rows.
  */
 export function searchOfferings(
@@ -193,7 +200,7 @@ export function searchOfferings(
   const compare = offeringComparator(sort);
   const home = (offering: Offering) => (offering.runtime === preferred ? 0 : 1);
   scored.sort((a, b) => (sort === "relevance" ? a.score - b.score : 0) || compare(a.offering, b.offering) || a.score - b.score
-    || home(a.offering) - home(b.offering) || a.offering.position - b.offering.position || compareNames(a.offering, b.offering));
+    || newest(a.offering.model, b.offering.model) || home(a.offering) - home(b.offering) || a.offering.position - b.offering.position || compareNames(a.offering, b.offering));
   return scored.map(({ offering }) => offering);
 }
 
@@ -203,14 +210,13 @@ export function sortOfferings(offerings: readonly Offering[], sort: OfferingSort
   return [...offerings].sort((a, b) => compare(a, b) || a.position - b.position);
 }
 
-/** A runtime's models in the order the user gave, the rest after in their own order. */
-export function orderedPositions(models: readonly { provider: string; id: string }[], order: readonly string[] | undefined): Map<string, number> {
+/** A runtime's models in the order the user gave, then newest first, keeping catalog order on ties. */
+export function orderedPositions(models: readonly Pick<UiModel, "provider" | "id" | keyof ModelAge>[], order: readonly string[] | undefined): Map<string, number> {
   const rank = new Map((order ?? []).map((key, index) => [key, index] as const));
   const unranked = order?.length ?? 0;
-  const keys = models.map(modelKey);
-  // Stable sorting keeps catalog order when neither key has a custom rank.
-  keys.sort((a, b) => (rank.get(a) ?? unranked) - (rank.get(b) ?? unranked));
-  return new Map(keys.map((key, position) => [key, position]));
+  const rows = models.map((model) => ({ model, key: modelKey(model) }));
+  rows.sort((a, b) => (rank.get(a.key) ?? unranked) - (rank.get(b.key) ?? unranked) || newest(a.model, b.model));
+  return new Map(rows.map(({ key }, position) => [key, position]));
 }
 
 function trim(value: number): string {
@@ -245,12 +251,21 @@ export function billingBadge(model: UiModel): { label: string; title: string } |
 }
 
 /** The same model on the same provider with another context window: the thinking menu's choices, smallest first. */
-export function contextChoices(models: readonly UiModel[], current: UiModel | undefined): Array<{ model: UiModel; tokens: number }> {
-  if (!current) return [];
+export function contextChoices(models: readonly UiModel[], current: UiModel | undefined, catalog?: readonly UiModel[]): Array<{ model: UiModel; tokens: number }> {
+  if (!current || models.length < 2) return [];
   const family = modelFamily(current);
+  const prefix = current.id.slice(0, current.id.lastIndexOf("/") + 1);
+  const matches = models.filter((model) => model.provider === current.provider &&
+    model.id.slice(0, model.id.lastIndexOf("/") + 1) === prefix && modelFamily(model) === family);
+  if (matches.length < 2) return [];
+  // Only live ids can be selected. A catalog may supply a missing window size.
+  const twins = new Map(matches.map((model) => [model.id, model]));
+  if (catalog) for (const listed of catalog) {
+    const live = listed.provider === current.provider && twins.get(listed.id);
+    if (live) twins.set(live.id, { ...listed, ...live });
+  }
   const byWindow = new Map<number, UiModel>();
-  for (const model of models) {
-    if (model.provider !== current.provider || modelFamily(model) !== family) continue;
+  for (const model of twins.values()) {
     const tokens = model.contextWindow ?? (/\[1m\]$/iu.test(model.id) ? 1_000_000 : 0);
     if (!byWindow.has(tokens) || model.id === current.id) byWindow.set(tokens, model);
   }

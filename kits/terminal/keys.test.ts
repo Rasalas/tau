@@ -36,6 +36,13 @@ describe("terminalKeyOutcome", () => {
 });
 
 describe("terminalNavigation", () => {
+  it("finds in scrollback without intercepting the shell's Ctrl+F", () => {
+    expect(terminalNavigation(key("meta+f"), true, false)).toBe("find");
+    expect(terminalNavigation(key("ctrl+shift+F"), false, false)).toBe("find");
+    expect(terminalNavigation(key("ctrl+f"), false, false)).toBeUndefined();
+    expect(terminalNavigation(key("meta+shift+f"), true, false)).toBeUndefined();
+  });
+
   it("takes ⌘A and ⌘Home/⌘End on macOS, with or without Shift for the jumps", () => {
     expect(terminalNavigation(key("meta+a"), true, false)).toBe("select-all");
     expect(terminalNavigation(key("meta+Home"), true, false)).toBe("scroll-to-top");

@@ -16,7 +16,7 @@ export type SnapshotGitRunner = (
 
 function gitCommandTimeout(input: readonly string[]): number {
   let offset = 0;
-  while (input[offset] === "-c") offset += 2;
+  while (input[offset] === "-c" || input[offset] === "--literal-pathspecs") offset += input[offset] === "-c" ? 2 : 1;
   const args = input.slice(offset);
   if (["commit", "pull", "push", "clean", "read-tree"].includes(args[0] ?? "")) return 0;
   if (args[0] === "worktree" && (args[1] === "add" || args[1] === "remove")) return 5 * 60 * 1000;

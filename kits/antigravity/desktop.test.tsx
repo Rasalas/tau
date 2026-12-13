@@ -1,16 +1,15 @@
 // @vitest-environment jsdom
 import { act, cleanup, fireEvent, render as renderView, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import type { HostSnapshot } from "tau";
 import { TestProviders } from "../../src/renderer/test-support/test-providers.js";
 import { renderKitSettingsPage } from "../../src/renderer/test-support/kit-settings-page.js";
 import { createKitHarness } from "../../src/renderer/test-support/kit-harness.js";
-import { AntigravityProviderCard, AntigravitySignInLink, SEARCH_ROWS, antigravityExtension, signInLinks } from "./desktop.js";
+import { AntigravityProviderCard, SEARCH_ROWS, antigravityExtension } from "./desktop.js";
 import { ANTIGRAVITY_INSTALL_EVENT, type AntigravityInstallEvent } from "./protocol.js";
 
 const render = (ui: Parameters<typeof renderView>[0]) => renderView(ui, { wrapper: TestProviders });
 
-afterEach(() => { cleanup(); signInLinks.clear(); });
+afterEach(cleanup);
 
 /** A host stub whose install events the test fires by hand. */
 function hostStub(invoke: (command: string, input?: unknown) => Promise<unknown>) {
@@ -47,26 +46,26 @@ describe("Antigravity desktop extension", () => {
     expect(registry.getSettingsPages().find((page) => page.id === "antigravity.settings")?.runtime).toBe("antigravity");
   });
 
-  it("opens a requested sign-in link once and offers it above the composer", () => {
-    const actions = { openExternal: vi.fn(), notify: vi.fn() };
-    const { container } = render(<AntigravitySignInLink snapshot={{} as HostSnapshot} actions={actions as never} />);
-    expect(container.textContent).toBe("");
-    const url = "https://accounts.google.com/o/oauth2/v2/auth?state=x";
-    act(() => signInLinks.report(url));
-    expect(actions.openExternal).toHaveBeenCalledOnce();
-    expect(actions.openExternal).toHaveBeenCalledWith(url);
-    fireEvent.click(screen.getByLabelText("Open the Google sign-in link"));
-    expect(actions.openExternal).toHaveBeenCalledTimes(2);
-    act(() => signInLinks.clear());
-    expect(container.textContent).toBe("");
-    const { registry } = createKitHarness();
-    registry.activate(antigravityExtension);
-    expect(registry.getRegions("composer-above").some((region) => region.id === "antigravity.sign-in")).toBe(true);
+  it("keeps plan checks off until explicitly enabled for a Google sign-in", async () => {
+    let enabled = false;
+    const invoke = vi.fn(async (command: string, input?: unknown) => {
+      if (command === "set-limits") enabled = (input as { enabled: boolean }).enabled;
+      if (command === "sign-in-state") return { methods: [], account: { signedIn: true } };
+      return { installed: true, authMethod: "oauth-personal", signedIn: true, limitsEnabled: enabled };
+    });
+    render(<AntigravityProviderCard host={hostStub(invoke).host} onNotify={vi.fn()} />);
+    const toggle = () => screen.getByRole("switch", { name: "Show Antigravity plan limits" });
+    await waitFor(() => expect(toggle().closest("[inert]")).toBeNull());
+    expect(toggle().getAttribute("aria-checked")).toBe("false");
+    fireEvent.click(toggle());
+    await waitFor(() => expect(toggle().getAttribute("aria-checked")).toBe("true"));
+    expect(invoke).toHaveBeenCalledWith("set-limits", { enabled: true });
+    expect(invoke).not.toHaveBeenCalledWith("usage-limits");
   });
 
   it("installs the runtime from the Settings page and shows the download's progress", async () => {
-    const installed = { installed: true, source: "managed", version: "agy_acp_server_1.1.1", path: "/state/agy_acp_server.par", signedIn: false, available: "agy_acp_server_1.1.1", mcpServers: [], models: 0 };
-    let status: unknown = { installed: false, available: "agy_acp_server_1.1.1", message: "Antigravity is not installed." };
+    const installed = { installed: true, source: "managed", version: "1.5.29", path: "/state/antigravity", signedIn: false, available: "1.5.29", mcpServers: [], models: 0 };
+    let status: unknown = { installed: false, available: "1.5.29", message: "Antigravity is not installed." };
     let finish!: () => void;
     const install = new Promise<void>((resolve) => { finish = resolve; });
     const invoke = vi.fn(async (command: string) => {
@@ -74,14 +73,14 @@ describe("Antigravity desktop extension", () => {
       if (command === "sign-in-state") return { methods: [], account: { signedIn: false } };
       await install;
       status = installed;
-      return { version: "agy_acp_server_1.1.1" };
+      return { version: "1.5.29" };
     });
     const { host, emit } = hostStub(invoke);
     const onNotify = vi.fn();
     render(<AntigravityProviderCard onNotify={onNotify} host={host} />);
     // The page says "Checking…" until the host answers, so this waits for a real state.
     await waitFor(() => expect(screen.getAllByText("Checking…").length).toBeGreaterThan(0));
-    fireEvent.click(await screen.findByRole("button", { name: /Install agy_acp_server_1\.1\.1/u }));
+    fireEvent.click(await screen.findByRole("button", { name: /Install 1\.5\.29/u }));
     expect(screen.getByText("Antigravity is not installed.")).toBeTruthy();
     await waitFor(() => expect(screen.getByRole("button", { name: "Installing…" })).toBeTruthy());
     emit(ANTIGRAVITY_INSTALL_EVENT, { phase: "downloading", downloadedBytes: 150 * 1024 * 1024, totalBytes: 300 * 1024 * 1024 } satisfies AntigravityInstallEvent);
@@ -90,13 +89,13 @@ describe("Antigravity desktop extension", () => {
     expect(screen.getByRole("status").textContent).toBe("Verifying…");
 
     finish();
-    await waitFor(() => expect(document.getElementById("setting-antigravity-runtime")?.textContent).toContain("agy_acp_server_1.1.1 · downloaded by Tau · /state/agy_acp_server.par"));
+    await waitFor(() => expect(document.getElementById("setting-antigravity-runtime")?.textContent).toContain("1.5.29 · downloaded by Tau · /state/antigravity"));
     expect(onNotify).toHaveBeenCalledWith("Antigravity is installed.");
     expect(screen.queryByRole("button", { name: /Install/u })).toBeNull();
   });
 
   it("signs out through the sign-in commands, keeps the Google Cloud project and reports what reaches the agent", async () => {
-    const status = { installed: true, source: "managed", version: "1.1.1", path: "/p", signedIn: true, available: "1.1.1", mcpServers: ["pencil"], models: 11, gcpProject: "acme-dev", gcpLocation: "us-central1" };
+    const status = { installed: true, source: "managed", version: "1.5.29", path: "/p", signedIn: true, available: "1.5.29", mcpServers: ["pencil"], models: 11, gcpProject: "acme-dev", gcpLocation: "us-central1" };
     let signedIn = true;
     const invoke = vi.fn(async (command: string) => {
       if (command === "sign-out") { signedIn = false; return { methods: [{ id: "oauth-personal", label: "Sign in with Google", kind: "browser" }], account: { signedIn: false }, note: "Signed out of Antigravity." }; }

@@ -1,3 +1,4 @@
+import { TerminalFind } from "./find.js";
 import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
 import { errorMessage, hostIsReadOnly, useContextMenu } from "tau";
 import { isMacClient } from "../_shared/platform-keys.js";
@@ -86,7 +87,7 @@ function linkHint(text: string): string {
 
 const FILE_HINT = `${MAC ? "⌘" : "Ctrl"}-click to open the file`;
 
-function navigate(instance: Terminal, navigation: TerminalNavigation): void {
+function navigate(instance: Terminal, navigation: Exclude<TerminalNavigation, "find">): void {
   if (navigation === "select-all") instance.selectAll();
   else if (navigation === "scroll-to-top") instance.scrollToTop();
   else instance.scrollToBottom();
@@ -131,6 +132,8 @@ export function TerminalView({ session, place, focused = false, fontSize, touch 
   const sessionRef = useRef(session);
   sessionRef.current = session;
   const [error, setError] = useState("");
+  const [find, setFind] = useState<{ terminal: Terminal; request: number }>();
+  const openFind = (instance: Terminal) => setFind((last) => ({ terminal: instance, request: (last?.request ?? 0) + 1 }));
   const [selection, setSelection] = useState("");
   const shared = useTerminalFont().resolved;
   const font = useMemo(() => fontSize === undefined || fontSize === shared.size ? shared : { ...shared, size: fontSize }, [shared, fontSize]);
@@ -174,6 +177,8 @@ export function TerminalView({ session, place, focused = false, fontSize, touch 
         fontFamily: monospaceStack(current),
         lineHeight: 1,
         scrollback: SCROLLBACK_LINES,
+        // The search addon's match highlights use xterm's marker and decoration APIs.
+        allowProposedApi: true,
         theme: themeFrom(element),
         // xterm's screen reader mode ignores text an on-screen keyboard inserts without key events (predictions, dictation).
         screenReaderMode: !touchRef.current,
@@ -193,7 +198,8 @@ export function TerminalView({ session, place, focused = false, fontSize, touch 
         const navigation = terminalNavigation(event, MAC, instance.buffer.active.type === "alternate");
         if (navigation) {
           event.preventDefault();
-          navigate(instance, navigation);
+          if (navigation === "find") openFind(instance);
+          else navigate(instance, navigation);
           return false;
         }
         return terminalKeyOutcome(event, MAC) !== "pass";
@@ -317,6 +323,7 @@ export function TerminalView({ session, place, focused = false, fontSize, touch 
         stop(); unwatch(); stopReconnect(); input.dispose(); links.dispose(); stopEdgeScroll(); selected.dispose(); stopFocus(); stopTheme(); observer.disconnect();
         instance.textarea?.removeEventListener("focus", onFocus);
         touchRef.current?.attach(undefined);
+        setFind(undefined);
         instance.dispose();
         terminal.current = null;
         refitRef.current = () => undefined;
@@ -345,6 +352,7 @@ export function TerminalView({ session, place, focused = false, fontSize, touch 
             break;
           }
           case "paste": instance.paste(await navigator.clipboard.readText()); break;
+          case "find": openFind(instance); return;
           case "select-all": navigate(instance, "select-all"); break;
           case "scroll-to-bottom": navigate(instance, "scroll-to-bottom"); break;
           case undefined: return;
@@ -363,7 +371,8 @@ export function TerminalView({ session, place, focused = false, fontSize, touch 
 
   return <div className={`terminal-pane-body${focused ? " focused" : ""}`}>
     {error && <p role="alert" className="terminal-error">{error}</p>}
-    {selection.trim() && terminalServices.chips ? <button
+    {find ? <TerminalFind terminal={find.terminal} request={find.request} mac={MAC} close={() => setFind(undefined)} /> : null}
+    {!find && selection.trim() && terminalServices.chips ? <button
       type="button"
       className="text-button terminal-excerpt"
       // Keep the selection: a press on the button must not move focus into xterm first.

@@ -851,6 +851,7 @@ span.lpr-thumb-image { cursor: default; }
 .review-compact-notice.pending { border-color: var(--acid-line); color: var(--ink-2); }
 .review-compact-summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; flex: none; margin: 0; padding: 10px 14px 6px; color: var(--muted); font: var(--text-sm) var(--sans); }
 .review-compact-where { flex-basis: 100%; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.review-compact-form .review-compact-where { white-space: normal; overflow-wrap: anywhere; }
 .review-compact-stat { font: var(--text-md) var(--mono); white-space: nowrap; }
 .review-compact-stat .stat-add, .review-compact-stat .stat-del { font: inherit; }
 .review-compact-files { flex: 1; min-height: 0; margin: 0; padding: 0 0 8px; overflow-y: auto; overscroll-behavior: contain; list-style: none; }

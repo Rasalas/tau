@@ -83,7 +83,7 @@ function treeNodeOf(entry: SessionTreeEntry, label: string | undefined): Omit<Ui
 }
 
 import { modelAttribution } from "./model-attribution.js";
-import { modelLogin, type ProviderLoginSource } from "./model-login.js";
+import { blockedPiLogin, modelLogin, requirePiLoginAllowed, type ProviderLoginSource } from "./model-login.js";
 import { lastReplyAt, piPromptCacheTtlMs } from "./prompt-cache.js";
 import { sessionTalliesFromEntries } from "./session-usage.js";
 import type { UsageTally } from "./usage-pricing.js";
@@ -129,7 +129,10 @@ export class PiThreadRuntimeBackend implements ThreadRuntimeBackend {
         isRunning: () => this.session.isBashRunning,
         run: (command, includeInContext) => this.runShellCommand(command, includeInContext),
       },
-      compaction: { compact: async () => { await this.session.compact(); } },
+      compaction: { compact: async () => {
+        requirePiLoginAllowed(this.session.modelRuntime, this.session.model?.provider);
+        await this.session.compact();
+      } },
       catalogWrite: {
         setModel: (provider, id) => this.setModel(provider, id),
         setThinkingLevel: async (level) => { this.session.setThinkingLevel(level as never); },
@@ -214,7 +217,8 @@ export class PiThreadRuntimeBackend implements ThreadRuntimeBackend {
   }
 
   async models(): Promise<UiModel[]> {
-    return (await this.session.modelRuntime.getAvailable()).map((model) => modelOf(model, this.session.modelRuntime)!);
+    const runtime = this.session.modelRuntime;
+    return (await runtime.getAvailable()).filter((model) => !blockedPiLogin(runtime, model.provider)).map((model) => modelOf(model, runtime)!);
   }
 
   async transcript(): Promise<UiMessage[]> { return this.options.mapMessages(this.session.messages); }
@@ -293,6 +297,7 @@ export class PiThreadRuntimeBackend implements ThreadRuntimeBackend {
   }
 
   async prompt(input: ThreadBackendPromptInput): Promise<ThreadBackendPromptResult> {
+    requirePiLoginAllowed(this.session.modelRuntime, this.session.model?.provider);
     const prepared = input.prepared ?? await this.preparePrompt(input.text);
     validatePreparedPrompt(input.text, prepared, {
       backendKind: this.kind,
@@ -379,6 +384,7 @@ export class PiThreadRuntimeBackend implements ThreadRuntimeBackend {
   private async setModel(provider: string, id: string): Promise<void> {
     const model = this.session.modelRuntime.getModel(provider, id);
     if (!model) throw new Error(`Unknown model: ${provider}/${id}`);
+    requirePiLoginAllowed(this.session.modelRuntime, model.provider);
     await this.session.setModel(model);
   }
 

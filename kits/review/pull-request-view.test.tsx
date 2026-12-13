@@ -138,6 +138,22 @@ describe("the pull-request view", () => {
     expect(workbench.openStageTab).toHaveBeenCalledTimes(2);
   });
 
+  it("distinguishes an individual approval from GitHub's review requirement and explains it before submission", async () => {
+    const raw = JSON.parse(fixture("gh-pr-view-discussed.json"));
+    const detail = parseGitHubDetail(REF, JSON.stringify({
+      ...raw, reviewDecision: "REVIEW_REQUIRED", latestReviews: [{ author: { login: "octocat" }, state: "APPROVED" }],
+    }));
+    renderView(fakeClient({ view: vi.fn(async () => ({ ...detail, viewer: "Octocat", approvalAdvisory: true })) }));
+    expect(await screen.findByText("Review required")).toBeTruthy();
+    expect(screen.getByTitle("octocat — Approved")).toBeTruthy();
+    expect(screen.getByText(/Your approval is visible/u)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Comment on or review PR #7" }));
+    fireEvent.click(screen.getByRole("tab", { name: "Review" }));
+    const composer = screen.getByRole("dialog", { name: "Review the pull request" });
+    fireEvent.click(within(composer).getByRole("radio", { name: "Approve" }));
+    expect(within(composer).getByRole("status").textContent).toContain("write access");
+  });
+
   it("shows the summary: title, branches, reviewers, labels, checks and comments, and names the tab", async () => {
     const { tab, rows } = renderView();
     expect(await screen.findByRole("heading", { name: "Add the output helper" })).toBeTruthy();

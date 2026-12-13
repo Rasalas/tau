@@ -94,7 +94,7 @@ composite widget. The ring shows for the keyboard only (`:focus-visible`).
 | `mod+shift+a` | `!terminalFocus` | `composer.mode` | Access menu | Access |
 | `shift+tab` | `composerFocus && editableFocus && !overlayOpen && planOpen && !questionFocus` | `plan.toggle` | Switch between plan and build mode, with the caret in the prompt of a thread whose runtime offers plan mode | Plan |
 | `mod+shift+x` | `!terminalFocus` | `composer.workspace` | Where the thread runs | Workspace |
-| `mod+shift+g` | `!terminalFocus` | `composer.branch` | Branch picker | Workspace |
+| `mod+shift+g` | `!terminalFocus && !threadFindFocus` | `composer.branch` | Branch picker | Workspace |
 | `mod+alt+t` | | `runtime.transcript-detail` | Cycle transcript detail | core |
 | `f2` | `!terminalFocus` | `runtime.rename-thread` | Rename thread | core |
 | `mod+alt+k` | | `runtime.compact` | Compact the thread's context | core |
@@ -185,6 +185,9 @@ in a terminal, the preview, Files Kit's editor (CodeMirror's search) and under
 an open overlay, which have a find or a keyboard of their own; a second press
 moves the keyboard back into the bar. `/` does the same with the keyboard in
 the transcript itself. It is `thread.find`, so the page can rebind it.
+While the search field has focus, Enter or `mod+g` moves to an older
+match. Shift+Enter or `mod+shift+g` moves to a newer one. The branch
+picker shortcut works again as soon as the field loses focus.
 
 Inside Settings, `mod+f` and `/` focus the settings search (`mod+f` also from
 another field, never from a chord recorder), and Escape clears it first.
@@ -195,8 +198,11 @@ window's: on macOS ⌘A selects everything, including the scrollback, and ⌘Hom
 three are Ctrl+Shift+A, Ctrl+Shift+Home and Ctrl+Shift+End, because Ctrl+A,
 Ctrl+Home and Ctrl+End belong to the shell. Shift+PageUp / PageDown page through
 the scrollback. A full-screen program (an editor, `less`) keeps Home and End.
-The terminal's right-click menu has the same two as "Select all" and "Jump to
-latest", beside Copy and Paste.
+Use ⌘F on macOS or Ctrl+Shift+F elsewhere to search the focused terminal's
+output. A short single-line selection fills the search field. Enter moves to
+the next match, Shift+Enter to the previous one. Escape clears highlights and
+returns focus to the terminal. The right-click menu offers **Find in terminal**,
+**Select all**, **Jump to latest**, **Copy** and **Paste**.
 
 ## Notes on the defaults
 

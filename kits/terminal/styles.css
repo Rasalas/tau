@@ -7,6 +7,7 @@
 .terminal-panel.solo > .terminal-toolbar { position: absolute; z-index: 3; top: 6px; right: 10px; height: auto; padding: 2px; border: 0; border-radius: var(--radius-sm); background: var(--raised); box-shadow: var(--elevation-0); opacity: 0; transition: opacity 120ms ease; }
 .terminal-panel.solo > .terminal-toolbar > .terminal-tabs { display: none; }
 .terminal-panel.solo:is(:hover, :focus-within) > .terminal-toolbar { opacity: 1; }
+.terminal-panel.solo:has(.terminal-find) > .terminal-toolbar { visibility: hidden; }
 .terminal-toolbar-title { display: flex; align-items: center; padding: 0 var(--space-6); font-size: calc(var(--text-md) + .5px); font-weight: 700; color: var(--ink); white-space: nowrap; }
 .terminal-note { margin: 0 8px 4px; font: var(--text-xs) var(--mono); color: var(--faint); }
 .terminal-menu-note { margin: 4px 0 0; padding: 6px 8px 2px; border-top: 1px solid var(--line-soft); max-width: 260px; font: calc(var(--text-xs) + .5px)/1.4 var(--sans); color: var(--muted); }
@@ -176,3 +177,18 @@
   background: var(--sunken); color: var(--ink); white-space: pre; overflow: hidden; text-overflow: ellipsis;
 }
 .terminal-font-problem { color: var(--danger); }
+
+.terminal-find {
+  position: absolute; z-index: 20; top: 6px; right: 12px; box-sizing: border-box;
+  width: min(348px, calc(100% - 18px)); display: flex; align-items: center; gap: 2px;
+  padding: 4px 5px 4px 9px; color: var(--muted); background: var(--raised);
+  border: 1px solid var(--line-float); border-radius: 7px; box-shadow: var(--elevation-2);
+}
+.terminal-find:focus-within { border-color: var(--line-focus); }
+.terminal-find input { flex: 1; min-width: 0; padding: 3px 5px; background: transparent; color: var(--ink); border: 0; outline: none; font: var(--text-sm) var(--sans); }
+.terminal-find [role="status"] { margin-right: 4px; white-space: nowrap; font-size: var(--text-xs); font-variant-numeric: tabular-nums; }
+.terminal-find button:disabled { opacity: .5; cursor: default; }
+.terminal-find button:enabled:hover { background: var(--hover-strong); }
+@container terminal-pane (max-width: 230px) {
+  .terminal-find > svg, .terminal-find [role="status"] { display: none; }
+}

@@ -68,6 +68,8 @@ describe("Settings → Runtimes → Models", () => {
     });
     render(<TestProviders><HostClientProvider client={client}><RuntimeModels backends={[{ kind: "codex", label: "Codex" }]} /></HostClientProvider></TestProviders>);
     const field = await screen.findByRole("textbox", { name: "Display name for GPT-5.6 Luna" });
+    expect(field.getAttribute("dir")).toBe("auto");
+    expect(screen.getByText("gpt-5.6-luna").getAttribute("dir")).toBe("auto");
     fireEvent.change(field, { target: { value: "  Quick  " } });
     fireEvent.keyDown(field, { key: "Enter" });
     await waitFor(() => expect((field as HTMLInputElement).value).toBe("Quick"));

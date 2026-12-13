@@ -73,10 +73,14 @@ function activityOf(snapshot: ThreadStoreSnapshot): ThreadActivitySnapshot {
 }
 
 function threadEqual(left: UiSession, right: UiSession): boolean {
-  return left.id === right.id &&
+  return left === right || left.id === right.id &&
     left.path === right.path &&
     left.title === right.title &&
     left.modifiedAt === right.modifiedAt &&
+    left.createdAt === right.createdAt &&
+    left.parentThreadId === right.parentThreadId &&
+    left.projectless === right.projectless &&
+    same(left.origin, right.origin) &&
     left.projectPath === right.projectPath &&
     left.workspaceId === right.workspaceId &&
     left.projectDisplayPath === right.projectDisplayPath &&
@@ -116,35 +120,40 @@ function preserveObservedModelProvider(incoming: UiSession, existing: UiSession 
 
 /** Keeps the previous array when the ids are the same, so a rescan is not a change. */
 function sameIds(previous: readonly string[], next: readonly string[]): readonly string[] {
-  return next.length === previous.length && next.every((id, index) => id === previous[index]) ? previous : next;
+  return next === previous || next.length === previous.length && next.every((id, index) => id === previous[index]) ? previous : next;
 }
 
 function stabilizeProjects(
   previous: readonly UiProject[],
   incoming: readonly UiProject[],
 ): readonly UiProject[] {
+  if (previous === incoming) return previous;
   const previousByPath = new Map(previous.map((project) => [project.path, project] as const));
   const next = incoming.map((project) => {
     const old = previousByPath.get(project.path);
-    return old && old.name === project.name && old.lastOpenedAt === project.lastOpenedAt && old.icon === project.icon ? old : project;
+    return old && same(old, project) ? old : project;
   });
   return next.length === previous.length && next.every((project, index) => project === previous[index]) ? previous : next;
 }
 
+/** Reconnects usually repeat the same ordered rows. Allocate only after the first difference. */
 function stabilizeThreads(
   previous: readonly UiSession[],
+  positions: ReadonlyMap<string, number>,
   incoming: readonly UiSession[],
 ): readonly UiSession[] {
   if (previous === incoming) return previous;
-  const previousById = new Map(previous.map((thread) => [thread.id, thread] as const));
-  const next = incoming.map((incomingThread) => {
-    const old = previousById.get(incomingThread.id);
-    const thread = preserveObservedModelProvider(preserveNonemptyThread(incomingThread, old), old);
-    return old && threadEqual(old, thread) ? old : thread;
-  });
-  return next.length === previous.length && next.every((thread, index) => thread === previous[index])
-    ? previous
-    : next;
+  let next: UiSession[] | undefined = previous.length === incoming.length ? undefined : [];
+  for (let i = 0; i < incoming.length; i++) {
+    const row = incoming[i]!;
+    const index = previous[i]?.id === row.id ? i : positions.get(row.id);
+    const old = index === undefined ? undefined : previous[index];
+    const thread = preserveObservedModelProvider(preserveNonemptyThread(row, old), old);
+    const kept = old && threadEqual(old, thread) ? old : thread;
+    if (!next && kept !== previous[i]) next = previous.slice(0, i);
+    next?.push(kept);
+  }
+  return next ?? previous;
 }
 
 /** A delayed shell must not hide a thread whose first prompt was already observed. */
@@ -159,6 +168,9 @@ export class ThreadStore {
   private readonly observedRunIds = new Set<string>();
   private snapshot: ThreadStoreSnapshot = EMPTY_SNAPSHOT;
   private threadIds: readonly string[] = [];
+  /** Rebuilt only on insert, removal or reorder. A shell update keeps its position. */
+  private positions = new Map<string, number>();
+  private turnErrors: readonly string[] = [];
   private listeners = new Set<() => void>();
   private idListeners = new Set<() => void>();
   private projectListeners = new Set<() => void>();
@@ -175,7 +187,10 @@ export class ThreadStore {
   getThreadIds = (): readonly string[] => this.threadIds;
   getProjects = (): readonly UiProject[] => this.snapshot.projects;
   getActivity = (): ThreadActivitySnapshot => this.activitySnapshot;
-  getThread = (id: string): UiSession | undefined => this.snapshot.threads.find((thread) => thread.id === id);
+  getThread = (id: string): UiSession | undefined => {
+    const index = this.positions.get(id);
+    return index === undefined ? undefined : this.snapshot.threads[index];
+  };
   /** New threads' drafts, newest first: the one on screen and the ones left with text in them. */
   getDrafts = (): readonly DraftThread[] => this.drafts;
 
@@ -238,7 +253,7 @@ export class ThreadStore {
       complete: threadIndex.complete,
       unavailableBackends: sameIds(this.snapshot.unavailableBackends ?? [], threadIndex.unavailableBackends ?? []),
       projects: stabilizeProjects(this.snapshot.projects, threadIndex.projects),
-      threads: stabilizeThreads(this.snapshot.threads, threadIndex.sessions),
+      threads: stabilizeThreads(this.snapshot.threads, this.positions, threadIndex.sessions),
       ...(threadIndex.runs ? this.runsFromHost(threadIndex.runs) : {}),
     });
   }
@@ -247,7 +262,7 @@ export class ThreadStore {
   private runsFromHost(runs: Readonly<Record<string, number>>): Pick<ThreadStoreSnapshot, "runningThreadIds" | "runningStartedAt"> {
     const ids = Object.keys(runs);
     const { runningThreadIds, runningStartedAt } = this.snapshot;
-    const sameRuns = ids.length === runningThreadIds.length && ids.every((id) => runningThreadIds.includes(id));
+    const sameRuns = ids.length === runningThreadIds.length && runningThreadIds.every((id) => Object.hasOwn(runs, id));
     const sameStarts = sameRuns && ids.every((id) => runningStartedAt[id] === runs[id]);
     this.refusedThreadIds = this.refusedThreadIds.filter((id) => runs[id] === undefined);
     return {
@@ -264,7 +279,7 @@ export class ThreadStore {
 
   applyThreadShell(sessionId: string, shell?: UiSession, removed = false): void {
     const current = this.snapshot.threads;
-    const existingIndex = current.findIndex((thread) => thread.id === sessionId);
+    const existingIndex = this.positions.get(sessionId) ?? -1;
     let threads: readonly UiSession[] = current;
     if (removed) {
       this.observedRunIds.delete(sessionId);
@@ -359,8 +374,11 @@ export class ThreadStore {
   /** The threads above one, nearest first: its parent, that one's parent, and so on. */
   ancestorsOf(threadId: string): string[] {
     const above: string[] = [];
-    const parentOf = (id: string) => this.snapshot.threads.find((thread) => thread.id === id)?.parentThreadId;
-    for (let id = parentOf(threadId); id && id !== threadId && !above.includes(id); id = parentOf(id)) above.push(id);
+    const seen = new Set([threadId]);
+    for (let id = this.getThread(threadId)?.parentThreadId; id && !seen.has(id); id = this.getThread(id)?.parentThreadId) {
+      seen.add(id);
+      above.push(id);
+    }
     return above;
   }
 
@@ -396,25 +414,36 @@ export class ThreadStore {
     // `isStreaming` is not stored: it is the run state of whichever thread is
     // on screen, so `setThreadRunning` stays its only writer.
     const isStreaming = Boolean(candidate.activeThreadId) && candidate.runningThreadIds.includes(candidate.activeThreadId);
-    // The index owns which threads are interrupted; the list is only mirrored
-    // here so the rail reads every activity state from one snapshot.
-    const interruptedThreadIds = sameIds(
-      this.snapshot.interruptedThreadIds,
-      candidate.threads.flatMap((thread) => thread.interrupted ? [thread.id] : []),
-    );
-    const limitedThreadIds = sameIds(
-      this.snapshot.limitedThreadIds,
-      candidate.threads.flatMap((thread) => thread.limit ? [thread.id] : []),
-    );
-    const failedThreadIds = sameIds(this.snapshot.failedThreadIds, [
-      ...this.refusedThreadIds,
-      ...candidate.threads.flatMap((thread) => thread.turnError && !this.refusedThreadIds.includes(thread.id) ? [thread.id] : []),
-    ]);
-    const next = candidate.isStreaming === isStreaming && candidate.interruptedThreadIds === interruptedThreadIds
-      && candidate.failedThreadIds === failedThreadIds && candidate.limitedThreadIds === limitedThreadIds
-      ? candidate
-      : { ...candidate, isStreaming, interruptedThreadIds, failedThreadIds, limitedThreadIds };
     const previous = this.snapshot;
+    const previousPositions = this.positions;
+    const threadsChanged = previous.threads !== candidate.threads;
+    let { interruptedThreadIds, limitedThreadIds } = previous;
+    // Activity events, including every tool start and end, never scan the thread index.
+    if (threadsChanged) {
+      const interrupted: string[] = [];
+      const limited: string[] = [];
+      const failed: string[] = [];
+      let reordered = candidate.threads.length !== this.threadIds.length;
+      for (let i = 0; i < candidate.threads.length; i++) {
+        const thread = candidate.threads[i]!;
+        if (thread.interrupted) interrupted.push(thread.id);
+        if (thread.limit) limited.push(thread.id);
+        if (thread.turnError) failed.push(thread.id);
+        if (thread.id !== this.threadIds[i]) reordered = true;
+      }
+      interruptedThreadIds = sameIds(previous.interruptedThreadIds, interrupted);
+      limitedThreadIds = sameIds(previous.limitedThreadIds, limited);
+      this.turnErrors = failed;
+      if (reordered) {
+        const positions = new Map<string, number>();
+        this.threadIds = candidate.threads.map(({ id }, index) => { positions.set(id, index); return id; });
+        this.positions = positions;
+      }
+    }
+    const failedThreadIds = sameIds(previous.failedThreadIds, this.refusedThreadIds.length
+      ? [...new Set([...this.refusedThreadIds, ...this.turnErrors])]
+      : this.turnErrors);
+    const next = { ...candidate, isStreaming, interruptedThreadIds, failedThreadIds, limitedThreadIds };
     const activityChanged = ACTIVITY_KEYS.some((key) => next[key] !== previous[key]);
     if (!activityChanged && next.complete === previous.complete && next.unavailableBackends === previous.unavailableBackends && next.projects === previous.projects && next.threads === previous.threads) return;
     this.snapshot = next;
@@ -423,20 +452,15 @@ export class ThreadStore {
       this.activitySnapshot = activityOf(next);
       this.activityListeners.forEach((listener) => listener());
     }
-    if (next.threads === previous.threads && (next.complete !== previous.complete || next.unavailableBackends !== previous.unavailableBackends)) this.idListeners.forEach((listener) => listener());
-    if (next.threads !== previous.threads) {
-      const nextIds = next.threads.map((thread) => thread.id);
-      const idsChanged = this.threadIds.length !== nextIds.length || this.threadIds.some((id, index) => id !== nextIds[index]);
-      if (idsChanged) this.threadIds = nextIds;
-      else if (nextIds.length === 0) this.threadIds = [];
-
-      const previousIds = previous.threads.map((thread) => thread.id);
-      if (next.complete !== previous.complete || next.unavailableBackends !== previous.unavailableBackends || previousIds.length !== this.threadIds.length || previousIds.some((id, index) => id !== this.threadIds[index])) {
-        this.idListeners.forEach((listener) => listener());
-      }
-      const previousById = new Map(previous.threads.map((thread) => [thread.id, thread] as const));
-      next.threads.forEach((thread) => {
-        if (previousById.get(thread.id) !== thread) this.shellListeners.get(thread.id)?.forEach((listener) => listener());
+    if (previousPositions !== this.positions || next.complete !== previous.complete || next.unavailableBackends !== previous.unavailableBackends) {
+      this.idListeners.forEach((listener) => listener());
+    }
+    if (threadsChanged) {
+      // Only mounted rows have listeners. A removed row also needs to observe its absence.
+      this.shellListeners.forEach((listeners, id) => {
+        const index = previousPositions.get(id);
+        const old = index === undefined ? undefined : previous.threads[index];
+        if (old !== this.getThread(id)) listeners.forEach((listener) => listener());
       });
     }
     this.listeners.forEach((listener) => listener());

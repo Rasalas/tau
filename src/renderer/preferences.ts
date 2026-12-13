@@ -49,6 +49,8 @@ export interface PreferencesState {
   vimMode?: boolean;
   /** Which chord sends from the composer; this client's own, like its keys. */
   sendShortcut: SendShortcut;
+  /** Scale down large image attachments on this client before sending. */
+  resizeImages: boolean;
   /** This device's speech language; empty follows its system language, never the remote host's. */
   dictationLanguage: string;
   /** Leave the host process running when the app quits; its threads keep going. */
@@ -78,6 +80,7 @@ const DEFAULTS: PreferencesState = {
   disabledExtensions: [],
   vimMode: false,
   sendShortcut: "enter",
+  resizeImages: true,
   dictationLanguage: "",
   hostBackground: false,
   confirmQuitWhileRunning: true,
@@ -170,6 +173,7 @@ function load(): PreferencesState {
       maxTokens: typeof raw.maxTokens === "number" ? raw.maxTokens : undefined,
       vimMode: typeof raw.vimMode === "boolean" ? raw.vimMode : false,
       sendShortcut: SEND_SHORTCUTS.includes(raw.sendShortcut as SendShortcut) ? raw.sendShortcut as SendShortcut : "enter",
+      resizeImages: raw.resizeImages !== false,
       dictationLanguage: typeof raw.dictationLanguage === "string" ? raw.dictationLanguage : "",
       confirmQuitWhileRunning: raw.confirmQuitWhileRunning !== false,
     };
@@ -359,6 +363,10 @@ export class PreferencesStore {
 
   setDictationLanguage(dictationLanguage: string): void {
     this.update({ dictationLanguage }, false);
+  }
+
+  setResizeImages(resizeImages: boolean): void {
+    this.update({ resizeImages }, false);
   }
 
   setSendShortcut(sendShortcut: SendShortcut): void {

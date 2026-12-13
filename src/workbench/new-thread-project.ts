@@ -3,7 +3,6 @@ import { isFilesystemRoot } from "../shared/filesystem-root";
 import { namesWorkspace } from "../shared/workspace-identity";
 import type { NewThreadDraft } from "./draft-store";
 import type { NewThreadSelection } from "./new-thread-controller";
-import { inProject } from "../shared/session-project";
 
 /** What is on screen when a new thread is asked for; `covered` when a page, Settings or a phone's list hides it. */
 export interface NewThreadScreen {
@@ -65,13 +64,26 @@ export function selectionOnScreen(screen: NewThreadScreen): NewThreadSelection |
  * Undefined means ask.
  */
 export function lastUsedProject(projects: readonly UiProject[], threads: readonly UiSession[]): UiProject | undefined {
-  const candidates = projects.filter((project) => !isFilesystemRoot(project.path));
+  // Match by workspace when both sides have an ID, otherwise by path (inProject).
+  const byWorkspace = new Map<string, number>();
+  const byPath = new Map<string, number>();
+  const legacy = new Map<string, number>();
+  const note = (map: Map<string, number>, key: string, at: number) => {
+    if (at > (map.get(key) ?? -Infinity)) map.set(key, at);
+  };
+  for (const thread of threads) {
+    if (thread.messageCount <= 0) continue;
+    note(byPath, thread.projectPath, thread.modifiedAt);
+    if (thread.workspaceId !== undefined) note(byWorkspace, thread.workspaceId, thread.modifiedAt);
+    else note(legacy, thread.projectPath, thread.modifiedAt);
+  }
   let best: { project: UiProject; at: number } | undefined;
-  for (const project of candidates) {
-    let at = project.lastOpenedAt;
-    for (const thread of threads) {
-      if (thread.messageCount > 0 && thread.modifiedAt > at && inProject(thread, project)) at = thread.modifiedAt;
-    }
+  for (const project of projects) {
+    if (isFilesystemRoot(project.path)) continue;
+    const activity = project.workspaceId === undefined
+      ? byPath.get(project.path)
+      : Math.max(byWorkspace.get(project.workspaceId) ?? -Infinity, legacy.get(project.path) ?? -Infinity);
+    const at = Math.max(project.lastOpenedAt, activity ?? -Infinity);
     if (!best || at > best.at) best = { project, at };
   }
   return best?.project;

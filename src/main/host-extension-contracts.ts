@@ -113,6 +113,8 @@ export interface HostBackendOpenContext {
   permissionLevel(): RuntimePermissionLevel;
   /** Delivers a message the backend produced (user echo or assistant result) to the transcript. */
   onMessage(message: UiMessage): void;
+  /** A live session learned new model choices. The host can refresh drafts from the backend's cache. */
+  onCatalogChanged?(): void;
   /** A streamed backend reports its turn through here; see `ThreadRuntimeEvent`. */
   onEvent(event: ThreadRuntimeEvent): void;
   /**
@@ -204,9 +206,10 @@ export interface HostRuntimeBackendProvider {
   /**
    * How the program is installed and the commands that keep it current
    * (`cliMaintenance` builds it); the host runs them when the user keeps
-   * agent tools up to date. Asked on the host's schedule, never by a client.
+   * agent tools up to date. A refresh shares a lower bound for cache dates
+   * across all instances, so a second account can reuse the first answer.
    */
-  maintenance?(): Promise<RuntimeToolMaintenance | undefined>;
+  maintenance?(request?: { checkedSince: number }): Promise<RuntimeToolMaintenance | undefined>;
   /**
    * Changes whenever the program does (`executableFingerprint`): a catalog
    * held for another key is asked again, so an updated CLI's models show at once.
@@ -217,9 +220,10 @@ export interface HostRuntimeBackendProvider {
    * opening one. The host asks in the background and keeps the answer on
    * disk, so it may spawn the program; it asks again when a client opens a
    * picker and the answer is some minutes old. The chosen pair reaches the
-   * thread through `catalogWrite` right after `open`.
+   * thread through `catalogWrite` right after `open`. A manual refresh or
+   * replacement of the CLI requests a fresh probe, bypassing local caches.
    */
-  newThreadCatalog?(): Promise<HostRuntimeNewThreadCatalog | undefined>;
+  newThreadCatalog?(options?: { fresh: boolean }): Promise<HostRuntimeNewThreadCatalog | undefined>;
 }
 
 /**

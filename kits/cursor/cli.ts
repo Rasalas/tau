@@ -96,15 +96,16 @@ export async function readCursorAbout(path: string, env: NodeJS.ProcessEnv): Pro
   }
 }
 
-/** The release `cursor.com/install` downloads, asked at most once a day; a failure answers the cached one or nothing. */
-export async function cursorLatestVersion(options: { cacheFile: string; fetch?: typeof globalThis.fetch; now?(): number }): Promise<string | undefined> {
+/** Cache the installer release for a day unless the host asks for a more recent check. */
+export async function cursorLatestVersion(options: { cacheFile: string; checkedSince?: number; fetch?: typeof globalThis.fetch; now?(): number }): Promise<string | undefined> {
   const now = options.now ?? Date.now;
   const decode = (value: unknown) => {
     const { version, checkedAt } = (value ?? {}) as { version?: unknown; checkedAt?: unknown };
     return typeof version === "string" && typeof checkedAt === "number" ? { version, checkedAt } : undefined;
   };
   const cached = (await readPersistedJson(options.cacheFile, { expectedVersion: CACHE_VERSION, decode, logger: { warn: () => undefined } }).catch(() => undefined))?.data;
-  if (cached && now() - cached.checkedAt < DAY_MS) return cached.version;
+  const age = cached ? now() - cached.checkedAt : 0;
+  if (cached && age >= 0 && age < DAY_MS && cached.checkedAt >= (options.checkedSince ?? 0)) return cached.version;
   try {
     const response = await (options.fetch ?? globalThis.fetch)(INSTALL_SCRIPT, { signal: AbortSignal.timeout(5_000) });
     if (!response.ok) return cached?.version;

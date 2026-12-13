@@ -54,6 +54,27 @@ function harness(providers: HostRuntimeBackendProvider[], options: Partial<Runti
 }
 
 describe("RuntimeToolUpdates", () => {
+  it("shares a manual check and one freshness cutoff between clients and instances", async () => {
+    const maintenance = vi.fn(async () => codex(() => "0.159.0"));
+    const refresh = vi.fn(async (tools: Promise<void>) => {
+      await tools;
+      expect(maintenance).toHaveBeenCalledTimes(2);
+    });
+    const { updates, ran } = harness(["codex", "codex@work"].map((kind) =>
+      ({ ...provider(kind, kind, () => undefined), maintenance })), { refresh });
+    const [desktop, phone] = await Promise.all([updates.act("refresh"), updates.act("refresh")]);
+    expect(refresh).toHaveBeenCalledOnce();
+    expect(maintenance.mock.calls).toEqual([[{ checkedSince: 5000 }], [{ checkedSince: 5000 }]]);
+    expect(desktop.tools[0]?.kinds).toEqual(["codex", "codex@work"]);
+    expect(phone).toEqual(desktop);
+    expect(ran).toEqual([]);
+    refresh.mockRejectedValueOnce(new Error("offline"));
+    await expect(updates.act("refresh")).rejects.toThrow("offline");
+    refresh.mockImplementation(async () => {});
+    await expect(updates.act("refresh")).resolves.toEqual(desktop);
+    expect(refresh).toHaveBeenCalledTimes(3);
+  });
+
   it("asks once, then keeps a program current and has every runtime that drives it asked again", async () => {
     let version = "0.159.0";
     const ran: string[] = [];

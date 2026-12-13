@@ -521,7 +521,7 @@ function CommitPage({ deps, changes, info, actions, readOnly, refresh }: { deps:
       <p className="review-compact-summary">
         <span>{countLabel(changes.fileCount ?? changes.files.length, "file")}</span>
         <Stat added={changes.added} removed={changes.removed} />
-        <span className="review-compact-where">On {info?.branch ?? changes.branch ?? "a detached head"}</span>
+        <span className="review-compact-where">On <bdi>{info?.branch ?? changes.branch ?? "a detached head"}</bdi></span>
       </p>
       <label className="review-compact-label" htmlFor="review-compact-commit-message">Message</label>
       <textarea
@@ -588,7 +588,7 @@ function RequestPage({ deps, info, actions, readOnly, refresh }: { deps: Compact
       {readOnly ? <p className="review-compact-notice" role="note">{READ_ONLY_REASON}</p> : null}
       {status.status === "loading" ? <Spinner label="Reading the branch" /> : null}
       {status.status === "error" ? <p role="alert" className="review-compact-error">{status.error}</p> : null}
-      {ready ? <p className="review-compact-summary"><span className="review-compact-where">{ready.branch ?? info?.branch ?? "This branch"} into {ready.base}{provider ? ` on ${provider.name}` : ""}</span></p> : null}
+      {ready ? <p className="review-compact-summary"><span className="review-compact-where"><bdi>{ready.branch ?? info?.branch ?? "This branch"}</bdi> into <bdi>{ready.base}</bdi>{provider ? ` on ${provider.name}` : ""}</span></p> : null}
       {blocked ? <p className="review-compact-notice" role="note">{blocked}</p> : null}
       <label className="review-compact-label" htmlFor="review-compact-request-title">Title</label>
       <input id="review-compact-request-title" className="review-compact-field" value={fields.title} disabled={readOnly} onChange={(event) => set({ title: event.target.value })} />

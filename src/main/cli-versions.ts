@@ -22,6 +22,8 @@ export interface NpmLatestVersionOptions {
   cacheFile: string;
   /** How long an answer is kept; a day by default. */
   maxAgeMs?: number;
+  /** Ignore older successful checks unless the registry is unreachable. */
+  checkedSince?: number;
   timeoutMs?: number;
   fetch?: typeof globalThis.fetch;
   now?(): number;
@@ -90,7 +92,8 @@ async function cachedLatest(key: string, options: NpmLatestVersionOptions, ask: 
   const now = options.now ?? Date.now;
   const cache = (await readPersistedJson(options.cacheFile, { expectedVersion: CACHE_VERSION, decode: decodeCache, logger: { warn: () => undefined } }).catch(() => undefined))?.data ?? {};
   const cached = cache[key];
-  if (cached && now() - cached.checkedAt < (options.maxAgeMs ?? DAY_MS)) return cached.version;
+  const age = cached ? now() - cached.checkedAt : 0;
+  if (cached && age >= 0 && age < (options.maxAgeMs ?? DAY_MS) && cached.checkedAt >= (options.checkedSince ?? 0)) return cached.version;
   try {
     const version = (await ask(options.fetch ?? globalThis.fetch))?.trim();
     if (!version) return cached?.version;

@@ -1,10 +1,11 @@
+import { requirePiLoginAllowed } from "./model-login.js";
 import { getSupportedThinkingLevels, type ThinkingLevel, type AssistantMessage } from "@earendil-works/pi-ai";
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { HostCommandError } from "./host-extension-errors.js";
 import type { CompletionRequest } from "./runtime-types.js";
 
 type Model = Parameters<ModelRuntime["completeSimple"]>[0];
-type Runtime = Pick<ModelRuntime, "completeSimple" | "streamSimple"> & Partial<Pick<ModelRuntime, "isUsingOAuth" | "getAuth" | "getProvider">>;
+type Runtime = Pick<ModelRuntime, "completeSimple" | "streamSimple"> & Partial<Pick<ModelRuntime, "isUsingOAuth" | "isUsingSubscription" | "getAuth" | "getProvider">>;
 
 /** A Pi login that needs the user, not a broken caller: it never counts toward deactivating a package. */
 class ModelLoginError extends HostCommandError {
@@ -20,6 +21,7 @@ class ModelLoginError extends HostCommandError {
  * failed; the request itself would only return the message, stack included.
  */
 async function requireLogin(runtime: Runtime, model: Model, signal: AbortSignal | undefined): Promise<void> {
+  requirePiLoginAllowed(runtime, model.provider);
   if (!runtime.getAuth || runtime.isUsingOAuth?.(model.provider) !== true) return;
   try {
     await runtime.getAuth(model, signal ? { signal } : {});

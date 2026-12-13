@@ -231,6 +231,21 @@ const vendorNames: Plugin = {
   },
 };
 
+/** Compress bundled kits after resolving shared bindings. User extensions retain their local names. */
+export async function bundleKitDesktopExtension(entry: string, options: BundleOptions): Promise<string> {
+  const code = await bundleDesktopExtension(entry, options);
+  // Compose the inline map with the original TS sources and preserve function names for stack traces.
+  const result = await transform(code, {
+    format: "esm",
+    target: "es2022",
+    minify: true,
+    keepNames: true,
+    sourcemap: "inline",
+    sourcefile: basename(entry),
+  });
+  return result.code;
+}
+
 /** Compiles one extension entry to a self-contained ES module. */
 export async function bundleDesktopExtension(entry: string, options: BundleOptions): Promise<string> {
   const shared = new Set(Object.keys(options.sharedExports));

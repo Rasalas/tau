@@ -49,6 +49,20 @@ describe("Subscription Login Warning", () => {
     unmount();
   });
 
+  it("directs an old Pi subscription to the native runtime even after a past acknowledgement", () => {
+    const { gate, preferences, badge } = activated();
+    const model = { ...opus, provider: "google-antigravity" };
+    preferences.setValue("tau.subscription-login", "acknowledged", model.provider);
+    expect(gate.check(ask(model))).toBe(true);
+    expect(gate.check({ ...ask(model), runtime: "antigravity" })).toBe(false);
+    expect(badge.applies(model, "antigravity")).toBe(false);
+    render(<RendererServicesProvider services={{ preferences }}>
+      <gate.Component context={ask(model)} proceed={vi.fn()} cancel={vi.fn()} />
+    </RendererServicesProvider>);
+    expect(screen.queryByText("Use it anyway")).toBeNull();
+    expect(screen.getByRole("link").getAttribute("href")).toBe("https://antigravity.google/terms/");
+  });
+
   it("badges the same models in the picker and explains the badge", () => {
     const { badge } = activated();
     expect(badge.applies(opus, "pi")).toBe(true);

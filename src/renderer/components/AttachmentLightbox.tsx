@@ -1,5 +1,5 @@
 import { ArrowDownToLine, ChevronLeft, ChevronRight, Copy, Play, Maximize, Minus, Plus, X } from "lucide-react";
-import { useRef, useState, type KeyboardEvent, type TouchEvent, type WheelEvent } from "react";
+import { useCallback, useRef, useState, type KeyboardEvent, type TouchEvent } from "react";
 import { createPortal } from "react-dom";
 import { usePlatform } from "../platform-context";
 import { useClientEnvironment } from "../client-environment";
@@ -8,7 +8,12 @@ import type { AttachmentImage } from "./MessageImages";
 import { Dialog } from "./ui/Dialog";
 import "./attachment-lightbox.css";
 
-const FIT = { scale: 1, x: 50, y: 50 };
+const FIT = { scale: 1, x: 50, y: 50, dx: 0, dy: 0 };
+
+function scaled(zoom: typeof FIT, factor: number) {
+  const scale = Math.min(6, zoom.scale * factor);
+  return scale <= 1 ? FIT : { ...zoom, scale };
+}
 
 /** Every image of a message or a draft, one at a time, always on a dark ground; focus returns where it was. */
 export function AttachmentLightbox({ images, index: start, origin, onClose }: {
@@ -24,14 +29,46 @@ export function AttachmentLightbox({ images, index: start, origin, onClose }: {
   const [index, setIndex] = useState(start);
   const [zoom, setZoom] = useState(FIT);
   const [size, setSize] = useState<string>();
-  const [pan, setPan] = useState({ x: 0, y: 0 });
   const [swipe, setSwipe] = useState(0);
   const gesture = useRef<{ x: number; y: number; px: number; py: number } | undefined>(undefined);
   const lastTap = useRef(0);
-  const fit = () => { setZoom(FIT); setPan({ x: 0, y: 0 }); };
-  const scaleBy = (factor: number) => setZoom((current) => ({ ...current, scale: Math.min(6, Math.max(1, current.scale * factor)) }));
+  const fit = () => setZoom(FIT);
+  const scaleBy = (factor: number) => setZoom((current) => scaled(current, factor));
   const pinch = useRef<{ distance: number; scale: number } | undefined>(undefined);
   const image = images[index];
+  // React's wheel listener is passive. Cancel the browser's page zoom only
+  // over the displayed image. A new slide starts its own gesture sequence.
+  const zoomTarget = useCallback((element: HTMLImageElement | null) => {
+    if (!element) return;
+    const wheel = (event: WheelEvent) => {
+      if (event.ctrlKey) event.preventDefault();
+      if (!event.deltaY) return;
+      const factor = event.ctrlKey ? Math.exp(Math.max(-0.25, Math.min(0.25, -event.deltaY / 100))) : event.deltaY < 0 ? 1.15 : 1 / 1.15;
+      const box = element.getBoundingClientRect();
+      const x = box.width ? ((event.clientX - box.left) / box.width) * 100 : 50;
+      const y = box.height ? ((event.clientY - box.top) / box.height) * 100 : 50;
+      setZoom((current) => scaled(current.scale === 1 ? { ...current, x, y } : current, factor));
+    };
+    // Safari reports cumulative scale. Touch screens already use the two
+    // contact points below, so they must not apply the gesture a second time.
+    let previous = 1;
+    const gestureZoom = (event: Event) => {
+      event.preventDefault();
+      if (event.type !== "gesturechange") { previous = 1; return; }
+      const scale = (event as Event & { scale?: number }).scale;
+      if (!scale || !Number.isFinite(scale) || scale < 0) return;
+      const factor = scale / previous;
+      previous = scale;
+      if (!pinch.current) setZoom((current) => scaled(current, factor));
+    };
+    const events = ["gesturestart", "gesturechange", "gestureend"];
+    element.addEventListener("wheel", wheel, { passive: false });
+    for (const name of events) element.addEventListener(name, gestureZoom, { passive: false });
+    return () => {
+      element.removeEventListener("wheel", wheel);
+      for (const name of events) element.removeEventListener(name, gestureZoom);
+    };
+  }, []);
   if (!image) return null;
   const video = image.kind === "video";
   const count = images.length;
@@ -53,16 +90,6 @@ export function AttachmentLightbox({ images, index: start, origin, onClose }: {
     if (!step || count < 2) return;
     event.preventDefault();
     go(index + step);
-  };
-  // Zooms toward the pointer; back at 1 the picture fits again.
-  const onWheel = (event: WheelEvent<HTMLImageElement>) => {
-    const box = event.currentTarget.getBoundingClientRect();
-    const x = box.width ? ((event.clientX - box.left) / box.width) * 100 : 50;
-    const y = box.height ? ((event.clientY - box.top) / box.height) * 100 : 50;
-    setZoom((current) => {
-      const scale = Math.min(6, Math.max(1, current.scale * (event.deltaY < 0 ? 1.15 : 1 / 1.15)));
-      return current.scale === 1 ? { scale, x, y } : { ...current, scale };
-    });
   };
   const nav = count > 1;
 
@@ -90,31 +117,31 @@ export function AttachmentLightbox({ images, index: start, origin, onClose }: {
             src={image.src}
             alt={image.alt}
             draggable={false}
-            style={{ ...(zoom.scale > 1 ? { transform: `${pan.x || pan.y ? `translate(${pan.x}px, ${pan.y}px) ` : ""}scale(${zoom.scale})`, transformOrigin: `${zoom.x}% ${zoom.y}%`, cursor: "grab" } : swipe ? { transform: `translateY(${swipe}px)`, opacity: Math.max(.25, 1 - swipe / 400) } : {}) }}
+            style={{ ...(zoom.scale > 1 ? { transform: `${zoom.dx || zoom.dy ? `translate(${zoom.dx}px, ${zoom.dy}px) ` : ""}scale(${zoom.scale})`, transformOrigin: `${zoom.x}% ${zoom.y}%`, cursor: "grab" } : swipe ? { transform: `translateY(${swipe}px)`, opacity: Math.max(.25, 1 - swipe / 400) } : {}) }}
             onDoubleClick={() => { if (profile === "compact") return; if (zoom.scale > 1) fit(); else setZoom({ ...FIT, scale: 2.5 }); }}
             onPointerDown={(event) => {
               if (event.pointerType !== "mouse" || zoom.scale <= 1) return;
               event.currentTarget.setPointerCapture(event.pointerId);
-              gesture.current = { x: event.clientX, y: event.clientY, px: pan.x, py: pan.y };
+              gesture.current = { x: event.clientX, y: event.clientY, px: zoom.dx, py: zoom.dy };
             }}
             onPointerMove={(event) => {
               if (event.pointerType !== "mouse" || !gesture.current || !event.buttons) return;
-              setPan({ x: gesture.current.px + event.clientX - gesture.current.x, y: gesture.current.py + event.clientY - gesture.current.y });
+              setZoom({ ...zoom, dx: gesture.current.px + event.clientX - gesture.current.x, dy: gesture.current.py + event.clientY - gesture.current.y });
             }}
             onPointerUp={(event) => { if (event.pointerType === "mouse") gesture.current = undefined; }}
             onLoad={(event) => setSize(`${String(event.currentTarget.naturalWidth)}×${String(event.currentTarget.naturalHeight)}`)}
-            onWheel={onWheel}
+            ref={zoomTarget}
             onTouchStart={(event) => {
               const distance = touchDistance(event);
               if (distance) { pinch.current = { distance, scale: zoom.scale }; gesture.current = undefined; }
-              else if (event.touches[0]) { const touch = event.touches[0]; gesture.current = { x: touch.clientX, y: touch.clientY, px: pan.x, py: pan.y }; }
+              else if (event.touches[0]) { const touch = event.touches[0]; gesture.current = { x: touch.clientX, y: touch.clientY, px: zoom.dx, py: zoom.dy }; }
             }}
             onTouchMove={(event) => {
               const distance = touchDistance(event);
               if (!distance || !pinch.current) {
                 const touch = event.touches[0], began = gesture.current;
                 if (touch && began) {
-                  if (zoom.scale > 1) setPan({ x: began.px + touch.clientX - began.x, y: began.py + touch.clientY - began.y });
+                  if (zoom.scale > 1) setZoom({ ...zoom, dx: began.px + touch.clientX - began.x, dy: began.py + touch.clientY - began.y });
                   else setSwipe(Math.max(0, touch.clientY - began.y));
                 }
                 return;

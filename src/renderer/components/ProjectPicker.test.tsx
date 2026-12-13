@@ -18,6 +18,19 @@ afterEach(() => {
 });
 
 describe("ProjectPicker large catalogs", () => {
+  it("isolates right-to-left labels from paths, keyboard navigation and row layout", () => {
+    const project = { name: "مشروع 12", path: "/projects/12", lastOpenedAt: 12 };
+    const onSelect = vi.fn();
+    render(<ProjectPicker open projects={[project]} onBrowse={() => {}} onClose={() => {}} onRemove={() => {}} onSelect={onSelect} />);
+    const field = screen.getByRole("textbox", { name: "Search projects" });
+    expect(field.getAttribute("dir")).toBe("auto");
+    fireEvent.change(field, { target: { value: "مشروع" } });
+    expect(screen.getByText(project.name).getAttribute("dir")).toBe("auto");
+    expect(screen.getByRole("option").getAttribute("dir")).toBeNull();
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(onSelect).toHaveBeenCalledWith(project);
+  });
+
   it("virtualizes 10,000 projects and preserves keyboard selection", () => {
     const onSelect = vi.fn();
     render(<ProjectPicker open projects={projects} onBrowse={() => {}} onClose={() => {}} onRemove={() => {}} onSelect={onSelect} />);

@@ -4,7 +4,7 @@ import { acknowledge, subscriptionLoginWarning } from "./policy.js";
 
 /**
  * Asked once per provider before a model behind a subscription login Pi
- * performs is chosen or sent to. It never blocks for good: the choice stays the user's.
+ * performs is chosen or sent to.
  */
 export function SubscriptionLoginPrompt({ context, proceed, cancel }: ComposerGateProps) {
   const preferences = usePreferences();
@@ -17,7 +17,7 @@ export function SubscriptionLoginPrompt({ context, proceed, cancel }: ComposerGa
       {warning.source ? <a href={warning.source} target="_blank" rel="noreferrer">What the vendor says <ExternalLink size={11} /></a> : null}
       <footer>
         <button autoFocus onClick={cancel}>Pick another model</button>
-        <button className="primary" onClick={() => { acknowledge(preferences, provider); proceed(); }}>Use it anyway</button>
+        {warning.blocked ? null : <button className="primary" onClick={() => { acknowledge(preferences, provider); proceed(); }}>Use it anyway</button>}
       </footer>
     </section>
   );

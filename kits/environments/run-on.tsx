@@ -239,7 +239,7 @@ export function createRunOnSource(environments: PlatformEnvironments, host?: Hos
         onClick={() => move(state, id)}
       >
         {icon}
-        <span><strong>{name}</strong><small>{detail}</small></span>
+        <span><strong dir="auto">{name}</strong><small>{detail}</small></span>
         {selected ? <Check size={13} aria-hidden /> : null}
       </button>;
       return <div className="run-on-rows" role="group" aria-label="Machines">

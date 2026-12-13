@@ -60,7 +60,7 @@ export function PullRequestsPage({ params, navigate, actions, parts }: PageProps
               if (row instanceof HTMLElement && pane.current?.contains(row)) opened.current = row;
               navigate(
                 { url: entry.ref.url, number: entry.ref.number, service: entry.ref.service, ...(workspace ? { workspace } : {}), ...(focus ? { focus } : {}) },
-                { label: `${requestNumber(entry.ref.service, entry.ref.number)} ${entry.title}` },
+                { label: `${requestNumber(entry.ref.service, entry.ref.number)} ${entry.title ?? entry.ref.repo}` },
               );
             }}
           />}

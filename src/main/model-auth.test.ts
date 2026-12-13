@@ -42,6 +42,19 @@ describe("createModelAuth", () => {
     expect(providers.find((entry) => entry.id === "fakegw")?.baseUrl).toBe(`${gateway.url}/v1`);
   });
 
+  it("removes the direct Antigravity OAuth choice and rejects a stale sign-in request", async () => {
+    const { auth, runtime: pending } = setup();
+    const runtime = await pending;
+    const gatewayProvider = runtime.getProvider("fakegw")!;
+    const legacy = { ...gatewayProvider, id: "google-antigravity" };
+    vi.spyOn(runtime, "getProviders").mockReturnValue([legacy]);
+    vi.spyOn(runtime, "getProvider").mockReturnValue(legacy);
+    const login = vi.spyOn(runtime, "login");
+    expect((await auth.providers())[0]?.oauth).toBeUndefined();
+    await expect(auth.login(legacy.id, "oauth", { signal: new AbortController().signal, prompt: vi.fn(), notify: vi.fn() })).rejects.toThrow("Antigravity");
+    expect(login).not.toHaveBeenCalled();
+  });
+
   it("signs in with a device code against the gateway and out again, in Pi's own file", async () => {
     const { auth, changed } = setup();
     const events: HostModelAuthEvent[] = [];

@@ -33,6 +33,7 @@ export function catalogEntry(catalog: UiRuntimeCatalog | undefined): RuntimeCata
  */
 export class RuntimeCatalogStore {
   private readonly entries = new Map<ThreadBackendKind, { entry: RuntimeCatalogEntry; at: number }>();
+  private readonly requesting = new Set<ThreadBackendKind>();
   private readonly listeners = new Set<() => void>();
   private view: ReadonlyMap<ThreadBackendKind, RuntimeCatalogEntry> = EMPTY;
   private listing: Promise<void> | undefined;
@@ -53,12 +54,22 @@ export class RuntimeCatalogStore {
   /** Asks the host unless a fresh answer or a request is already there. */
   request(kind: ThreadBackendKind): void {
     const held = this.entries.get(kind);
-    if (held && (held.entry.status === "loading" || this.now() - held.at < MAX_AGE_MS)) return;
-    this.put(kind, { status: "loading" });
+    if (this.requesting.has(kind) || (held && this.now() - held.at < MAX_AGE_MS)) return;
+    this.requesting.add(kind);
+    // Keep an existing list usable while the host revalidates it.
+    if (!held) this.put(kind, { status: "loading" });
+    const requested = this.entries.get(kind);
     this.port.runtimeCatalog(kind).then(
-      (catalog) => this.put(kind, catalogEntry(catalog)),
-      (error: unknown) => this.put(kind, { status: "unavailable", message: errorMessage(error) }),
-    );
+      (catalog) => {
+        if (catalog) this.apply(catalog);
+        else if (this.entries.get(kind) === requested) this.put(kind, catalogEntry(undefined));
+      },
+      (error: unknown) => {
+        if (this.entries.get(kind) === requested && requested?.entry.status !== "ready") {
+          this.put(kind, { status: "unavailable", message: errorMessage(error) });
+        }
+      },
+    ).finally(() => this.requesting.delete(kind));
   }
 
   /**
@@ -75,7 +86,11 @@ export class RuntimeCatalogStore {
       if (checkedAt !== undefined) known[kind] = checkedAt;
     }
     const listing = this.port.runtimeCatalogs(revalidate, known).then(
-      (catalogs) => { for (const catalog of catalogs) this.apply(catalog); },
+      (catalogs) => {
+        let changed = false;
+        for (const catalog of catalogs) if (this.accept(catalog)) changed = true;
+        if (changed) this.publish();
+      },
       () => undefined,
     ).finally(() => {
       if (this.listing === listing) this.listing = undefined;
@@ -88,11 +103,26 @@ export class RuntimeCatalogStore {
 
   /** A catalog the host sent, asked for or not. */
   apply(catalog: UiRuntimeCatalog): void {
-    this.put(catalog.kind, catalogEntry(catalog));
+    if (this.accept(catalog)) this.publish();
+  }
+
+  private accept(catalog: UiRuntimeCatalog): boolean {
+    const held = this.entries.get(catalog.kind);
+    const current = held?.entry.status !== "loading" ? held?.entry.catalog?.checkedAt : undefined;
+    if (current !== undefined && catalog.checkedAt !== undefined && current >= catalog.checkedAt) {
+      if (held && current === catalog.checkedAt) held.at = this.now();
+      return false;
+    }
+    this.entries.set(catalog.kind, { entry: catalogEntry(catalog), at: this.now() });
+    return true;
   }
 
   private put(kind: ThreadBackendKind, entry: RuntimeCatalogEntry): void {
     this.entries.set(kind, { entry, at: this.now() });
+    this.publish();
+  }
+
+  private publish(): void {
     this.view = new Map([...this.entries].map(([key, held]) => [key, held.entry]));
     for (const listener of [...this.listeners]) listener();
   }

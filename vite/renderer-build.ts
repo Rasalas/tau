@@ -27,6 +27,9 @@ export const COMMON_MODULES = [
   "renderer/components/ui/Feedback.tsx",
   "renderer/components/ui/escape-layers.ts",
   "renderer/settings/page-action.tsx",
+  "renderer/settings/page-sections.tsx",
+  "renderer/settings/page-head.tsx",
+  "shared/extension-permissions.ts",
   "renderer/settings/provider-card-state.ts",
   "renderer/settings/connections-format.ts",
   "renderer/cost-sections.ts",
@@ -108,7 +111,7 @@ export const rendererBuild = {
       // helper back out can create a chunk cycle and reorder the cascade.
       if (!lazySurfaces.has(meta.getModuleInfo)) {
         const documents = new Set<string>();
-        const pending = [...meta.getModuleIds()].filter((module) => /\/renderer\/components\/(?:Markdown|Stage|ReviewMode|UpdateCenter|WindowShellUi|RuntimeInstanceUi|SignInUi|ReloadCurtain|ReloadConflictDialog|DiffStack|DiffView|FileViewer|AttachmentLightbox|ComposerMenu|ComposerChipLayer|ComposerNotice|ModelPicker|ProjectPicker|CommandPalette|ThreadTreeModal|AddModelProviderModal|SystemPromptModal|GoalPill)\.tsx$/u.test(module) || COMMON.has(module.slice(module.lastIndexOf("/src/"))));
+        const pending = [...meta.getModuleIds()].filter((module) => /\/renderer\/components\/(?:Markdown|Stage|ReviewMode|UpdateCenter|WindowShellUi|RuntimeInstanceUi|SignInUi|ReloadCurtain|ReloadConflictDialog|DiffStack|DiffView|FileViewer|AttachmentLightbox|ComposerMenu|ComposerChipLayer|ComposerNotice|ModelNotice|ModelPicker|ProjectPicker|CommandPalette|ThreadTreeModal|AddModelProviderModal|SystemPromptModal|GoalPill)\.tsx$/u.test(module) || COMMON.has(module.slice(module.lastIndexOf("/src/"))));
         while (pending.length) {
           const module = pending.pop()!;
           if (documents.has(module) || entry.modules.has(module) || module.includes("/node_modules/")) continue;
@@ -118,6 +121,9 @@ export const rendererBuild = {
         lazySurfaces.set(meta.getModuleInfo, documents);
       }
       if (lazySurfaces.get(meta.getModuleInfo)!.has(id)) return "common";
+      // Queue, scheduling and send controls are often opened in succession.
+      // Share their lazy chunk and keep the composer entry independent of it.
+      if (!entry.modules.has(id) && /\/renderer\/components\/(?:(?:BackgroundPill|QueueShelf|ComposerSendChooser|PlanSheet|ui\/WhenPicker)\.tsx|composer-send-choice\.ts)$/u.test(id)) return "composer-actions";
       // Parser packages serve only the deferred Markdown surfaces.
       if (/\/node_modules\/(?:micromark(?:-[^/]+)?|mdast-util-[^/]+|unist-util-[^/]+|decode-named-character-reference|ccount|devlop)\//u.test(id)) return "common";
       // Controls and row layout already import each other. Keep the shared
@@ -139,6 +145,9 @@ export const rendererBuild = {
       // Forcing an entry dependency into this chunk would make the entry and
       // pairing import each other.
       if (/\/src\/web\/connect\/(?:offer|socket|storage)\.ts$|\/src\/shared\/managed-connections\.ts$/u.test(id)) return entry.modules.has(id) ? undefined : "browser-connect";
+      // The touch-only list and navigation helpers would otherwise need a
+      // second script before any of the thread rows could render.
+      if (!entry.modules.has(id) && /\/renderer\/touch\/(?:steady-rows|thread-list-sources|compact-list-order|use-message-search|thread-url|page-url)\.ts$/u.test(id)) return "touch-surfaces";
       // These surfaces are loaded together on compact clients. One lazy chunk
       // avoids repeated imports and keeps message sheets out of the entry.
       return /\/renderer\/touch\/(?!Sheet\.tsx$).*\.tsx$/u.test(id) ? "touch-surfaces" : undefined;

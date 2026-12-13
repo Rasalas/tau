@@ -2,14 +2,12 @@ import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { AntigravitySession, SIGN_IN_REQUIRED, acpSpawnInput, type AntigravitySessionOptions } from "./acp-session.js";
+import { AntigravitySession, acpSpawnInput, type AntigravitySessionOptions } from "./acp-session.js";
 import { fakeAgent, until, type FakeAgent } from "../_acp/fake.js";
-import { AUTH_URL_PREFIX } from "./profile.js";
 
 const directories: string[] = [];
 afterEach(async () => { await Promise.all(directories.splice(0).map((directory) => rm(directory, { recursive: true, force: true }))); });
 
-const link = "https://accounts.google.com/o/oauth2/v2/auth?client_id=x&response_type=code&state=st&redirect_uri=http%3A%2F%2F127.0.0.1%3A43125%2F";
 
 async function scratch(): Promise<string> {
   const directory = await mkdtemp(join(tmpdir(), "tau-agy-session-"));
@@ -20,13 +18,12 @@ async function scratch(): Promise<string> {
 function scripted(agent: FakeAgent, extras: { resume?: boolean; mcp?: { http?: boolean; sse?: boolean } } = {}) {
   agent.respond("initialize", () => ({
     protocolVersion: 1,
-    agentInfo: { name: "antigravity-acp", version: "agy_acp_server_1.1.1" },
+    agentInfo: { name: "antigravity-acp", version: "1.5.29" },
     authMethods: [{ id: "oauth-personal", name: "Google account" }],
     agentCapabilities: {
       loadSession: true,
       sessionCapabilities: { resume: extras.resume === false ? undefined : {} },
       auth: { logout: {} },
-      // What agy_acp_server 1.1.1 answers.
       mcpCapabilities: extras.mcp ?? { http: true, sse: true },
     },
   }));
@@ -52,12 +49,10 @@ function scripted(agent: FakeAgent, extras: { resume?: boolean; mcp?: { http?: b
 
 function options(agent: FakeAgent, cwd: string, overrides: Partial<AntigravitySessionOptions> = {}): AntigravitySessionOptions {
   return {
-    executable: { executablePath: "/opt/agy/agy_acp_server.par", harnessPath: "/opt/agy/localharness_external", source: "override" },
-    profile: { geminiHome: "/state/profile", acpDirectory: "/state/profile/antigravity-acp", tokenPath: "/state/profile/antigravity-acp/acp_token.json", settingsPath: "/state/profile/antigravity-acp/settings.json" },
+    executable: { executablePath: "/opt/agy/agy", version: "1.5.29", source: "override" },
+    profile: { geminiHome: "/state/profile", acpDirectory: "/state/profile/antigravity-acp", tokenPath: "/state/profile/antigravity-acp/antigravity-oauth-token", settingsPath: "/state/profile/antigravity-acp/settings.json" },
     cwd,
-    platform: "darwin",
     baseEnv: { PATH: "/bin", GEMINI_API_KEY: "x" },
-    browser: "helper %s",
     clientVersion: "0.2.0",
     spawn: () => agent.process,
     onUpdate: () => undefined,
@@ -80,10 +75,10 @@ describe("AntigravitySession", () => {
     } finally { await session.close(); }
   });
 
-  it("builds the spawn input from the release, the profile and the browser helper", () => {
-    const input = acpSpawnInput({ ...options(fakeAgent(), "/repo"), platform: "linux" });
-    expect(input).toMatchObject({ command: "/opt/agy/agy_acp_server.par", args: ["--uid="], cwd: "/repo" });
-    expect(input.env).toMatchObject({ PATH: "/bin", GEMINI_HOME: "/state/profile", ANTIGRAVITY_HARNESS_PATH: "/opt/agy/localharness_external", BROWSER: "helper %s" });
+  it("builds the spawn input from the release, the profile and the native ACP command", () => {
+    const input = acpSpawnInput(options(fakeAgent(), "/repo"));
+    expect(input).toMatchObject({ command: "/opt/agy/agy", args: ["acp", "--gemini-dir", "/state/profile", "--app-data-dir", "antigravity-acp"], cwd: "/repo" });
+    expect(input.env).toMatchObject({ PATH: "/bin", GEMINI_HOME: "/state/profile", AGY_CLI_DISABLE_AUTO_UPDATE: "true" });
     expect(input.env).not.toHaveProperty("GEMINI_API_KEY");
   });
 
@@ -92,7 +87,7 @@ describe("AntigravitySession", () => {
     scripted(agent);
     const updates: unknown[] = [];
     const session = await AntigravitySession.open(options(agent, await scratch(), { onUpdate: (update) => updates.push(update) }));
-    expect(agent.received.map((message) => message.method)).toEqual(["initialize", "authenticate"]);
+    expect(agent.received.map((message) => message.method)).toEqual(["initialize"]);
     expect(agent.received[0]!.params).toMatchObject({ protocolVersion: 1, clientCapabilities: { fs: { readTextFile: true, writeTextFile: true }, terminal: false }, clientInfo: { name: "tau", version: "0.2.0" } });
     const setup = await session.newSession();
     expect(setup.sessionId).toBe("acp-session");
@@ -221,22 +216,12 @@ describe("AntigravitySession", () => {
     expect(session.closed).toBe(true);
   });
 
-  it("reports the sign-in link when asked to, and fails the handshake when nobody can show it", async () => {
+  it("authenticates API key sessions explicitly, without prompting for Google sign-in", async () => {
     const agent = fakeAgent();
     scripted(agent);
-    agent.respond("authenticate", async () => {
-      agent.sendRaw(`${AUTH_URL_PREFIX}${link}`);
-      await until(() => agent.lines.length >= 0);
-      return {};
-    });
-    const onSignIn = vi.fn();
-    const session = await AntigravitySession.open(options(agent, await scratch(), { onSignIn }));
-    expect(onSignIn).toHaveBeenCalledWith(expect.objectContaining({ state: "st", redirectUri: "http://127.0.0.1:43125/" }));
+    agent.respond("initialize", () => ({ protocolVersion: 1, authMethods: [{ id: "gemini-api-key" }] }));
+    const session = await AntigravitySession.open(options(agent, await scratch(), { authMethod: "gemini-api-key" }));
+    expect(agent.received[1]).toMatchObject({ method: "authenticate", params: { methodId: "gemini-api-key" } });
     await session.close();
-
-    const silent = fakeAgent();
-    scripted(silent);
-    silent.respond("authenticate", () => new Promise(() => { silent.stderr(`__TAU_ANTIGRAVITY_AUTH_URL__${JSON.stringify(link)}`); }));
-    await expect(AntigravitySession.open(options(silent, await scratch()))).rejects.toMatchObject({ code: -32000, message: SIGN_IN_REQUIRED });
   });
 });

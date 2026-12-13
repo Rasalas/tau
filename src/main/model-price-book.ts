@@ -1,5 +1,6 @@
 import { getSupportedThinkingLevels } from "@earendil-works/pi-ai";
 import type { UiModel, UiModelBilling, UiModelPrice } from "../shared/contracts.js";
+import type { ModelDetails } from "./model-directory.js";
 import { priceIds } from "../shared/model-prices.js";
 import type { HostCatalogModel, HostRuntimeNewThreadCatalog } from "./host-extensions.js";
 
@@ -43,16 +44,30 @@ function factsOf(model: PiModelData): ModelFacts {
   };
 }
 
-/**
- * Pi's model data as a reference for every runtime's catalog. It scans the
- * list Pi already holds instead of indexing a copy of it.
- */
+/** Pi's model data as a reference for every runtime's catalog. */
 export class ModelPriceBook {
   constructor(
     private readonly models: () => readonly PiModelData[],
     /** When a model came out, by id; models.dev's dates. */
     private readonly releaseDate: (id: string) => string | undefined = () => undefined,
+    private readonly details: (provider: string, id: string) => ModelDetails | undefined = () => undefined,
   ) {}
+
+  private byId?: Map<string, PiModelData[]>;
+
+  /** One read of Pi per synchronous catalog or pricing pass. The next pass sees live changes. */
+  private rows(): Map<string, PiModelData[]> {
+    if (this.byId) return this.byId;
+    const index = new Map<string, PiModelData[]>();
+    for (const model of this.models()) {
+      const row = index.get(model.id);
+      if (row) row.push(model);
+      else index.set(model.id, [model]);
+    }
+    this.byId = index;
+    queueMicrotask(() => { this.byId = undefined; });
+    return index;
+  }
 
   releasedAt(id: string): string | undefined {
     for (const candidate of priceIds(id)) {
@@ -68,17 +83,17 @@ export class ModelPriceBook {
    * subscription's model costs what the API sells it for.
    */
   lookup(provider: string, id: string): ModelFacts | undefined {
-    const models = this.models();
+    const index = this.rows();
     const ids = priceIds(id);
-    const pick = (test: (model: PiModelData, candidate: string) => boolean) => {
+    const pick = (test: (model: PiModelData) => boolean) => {
       for (const candidate of ids) {
-        const found = models.find((model) => test(model, candidate));
+        const found = index.get(candidate)?.find(test);
         if (found) return found;
       }
       return undefined;
     };
-    const own = pick((model, candidate) => model.provider === provider && model.id === candidate);
-    const priced = own && priceOf(own.cost) ? own : pick((model, candidate) => model.id === candidate && priceOf(model.cost) !== undefined);
+    const own = pick((model) => model.provider === provider);
+    const priced = own && priceOf(own.cost) ? own : pick((model) => priceOf(model.cost) !== undefined);
     const base = own ?? priced;
     const releasedAt = this.releasedAt(id);
     if (!base) return releasedAt ? { releasedAt } : undefined;
@@ -89,10 +104,23 @@ export class ModelPriceBook {
   /** The model with what its backend left out filled in; `apiModelId` stays behind. */
   enrich(model: HostCatalogModel): UiModel {
     const { apiModelId, ...named } = model;
-    const facts = this.lookup(model.provider, apiModelId ?? model.id);
-    if (!facts) return named;
-    const missing = Object.entries(facts).filter(([key]) => named[key as keyof ModelFacts] === undefined);
-    return { ...named, ...Object.fromEntries(missing) };
+    const id = apiModelId ?? model.id;
+    const facts = this.lookup(model.provider, id);
+    const detail = this.details(model.provider, id);
+    const name = detail && (!named.name || named.name === id || named.name === model.id) ? detail.name : named.name;
+    return { ...detail, ...facts, ...(detail?.releasedAt ? { releasedAt: detail.releasedAt } : {}), ...named, name };
+  }
+
+  /** Pi supplies its own prices and capabilities. Public data only fills display metadata. */
+  describe(entry: UiModel): UiModel {
+    const details = this.details(entry.provider, entry.id);
+    const releasedAt = details?.releasedAt ?? this.releasedAt(entry.id);
+    return {
+      ...entry,
+      ...(details && entry.name === entry.id ? { name: details.name } : {}),
+      ...(releasedAt ? { releasedAt } : {}),
+      ...(details?.deprecated ? { deprecated: true } : {}),
+    };
   }
 }
 
@@ -119,8 +147,7 @@ export function piNewThreadCatalog(input: PiCatalogInput): HostRuntimeNewThreadC
     const subscription = input.subscription(entry.provider);
     // A subscription model Pi lists at no price still has its API price elsewhere in the book.
     const price = priceOf(entry.cost) ?? (subscription ? input.book.lookup(entry.provider, entry.id)?.price : undefined);
-    const releasedAt = input.book.releasedAt(entry.id);
-    return {
+    return input.book.describe({
       provider: entry.provider,
       id: entry.id,
       name: entry.name ?? entry.id,
@@ -128,8 +155,7 @@ export function piNewThreadCatalog(input: PiCatalogInput): HostRuntimeNewThreadC
       billing: piBilling(entry, subscription),
       ...factsOf(entry),
       ...(price ? { price } : {}),
-      ...(releasedAt ? { releasedAt } : {}),
-    };
+    });
   };
   return {
     models: input.available.map(model),

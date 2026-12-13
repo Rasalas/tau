@@ -179,6 +179,8 @@ export interface PreviewFrame {
 /** What a client that shows the page asks for: a width that fits it, and the frame it already has. */
 export interface PreviewLiveFrameRequest {
   maxWidth: number;
+  /** Full-access touch clients need text field locations before a tap ends. */
+  fieldBounds?: boolean;
   /** The id of the frame the client shows; an unchanged page answers without the picture. */
   since?: string;
   /** A device that shows the page full size; the page may be laid out for it while the host window does not show it. */
@@ -186,8 +188,9 @@ export interface PreviewLiveFrameRequest {
 }
 
 /** A JPEG of the page sized for one client, or word that it still shows the same. */
+export type FieldBounds = [left: number, top: number, right: number, bottom: number];
 export type PreviewLiveFrame =
-  | { id: string; data: string; width: number; height: number; url: string }
+  | { id: string; data: string; width: number; height: number; url: string; fields?: FieldBounds[] }
   | { id: string; unchanged: true };
 
 /** The keys a remote device may send; no chords, so nothing reaches past the page. */

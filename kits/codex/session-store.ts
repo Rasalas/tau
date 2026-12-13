@@ -77,6 +77,7 @@ export interface CodexStoredModel {
   defaultServiceTier?: string;
   defaultEffort?: string;
   isDefault?: boolean;
+  upgrade?: string;
   /** It takes images; absent when `model/list` did not say. */
   images?: boolean;
 }
@@ -189,6 +190,7 @@ function storedModel(value: unknown): CodexStoredModel | undefined {
     }) } : {}),
     ...(text(item.defaultServiceTier, MAX_ID_LENGTH) ? { defaultServiceTier: text(item.defaultServiceTier, MAX_ID_LENGTH) } : {}),
     ...(defaultEffort ? { defaultEffort } : {}),
+    ...(text(item.upgrade, MAX_ID_LENGTH) ? { upgrade: text(item.upgrade, MAX_ID_LENGTH) } : {}),
     ...(item.isDefault === true ? { isDefault: true } : {}),
     ...(typeof item.images === "boolean" ? { images: item.images } : {}),
   };

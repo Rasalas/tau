@@ -221,13 +221,14 @@ export function createCursorHostExtension(options: CursorHostExtensionOptions = 
       const modelNames = async (id: string) => new Map((await store.listModels(id)).map((model) => [model.id, model.name] as const));
 
       // Test instances set TAU_NO_RUNTIME_UPDATES=1: no update is asked for or offered.
-      const latestOf = async (): Promise<string | undefined> => env.TAU_NO_RUNTIME_UPDATES === "1"
+      const latestOf = async (request?: { checkedSince: number }): Promise<string | undefined> => env.TAU_NO_RUNTIME_UPDATES === "1"
         ? undefined
-        : cursorLatestVersion({ cacheFile: join(services.stateDir, "latest-version.json"), ...(options.fetch ? { fetch: options.fetch } : {}) });
-      const maintenanceOf = async (id: string): Promise<RuntimeToolMaintenance> => {
+        : cursorLatestVersion({ ...request, cacheFile: join(services.stateDir, "latest-version.json"), ...(options.fetch ? { fetch: options.fetch } : {}) });
+      const maintenanceOf = async (id: string, request?: { checkedSince: number }): Promise<RuntimeToolMaintenance> => {
         const { path, version } = await cli(id);
-        const latest = await latestOf();
+        const latest = await latestOf(request);
         return cliMaintenance({
+          ...request,
           tool: EXECUTABLE,
           path,
           ...(version ? { installed: version } : {}),
@@ -318,7 +319,7 @@ export function createCursorHostExtension(options: CursorHostExtensionOptions = 
           },
           composerCommands: () => [],
           version: () => versionOf(id),
-          maintenance: async () => locate(id) ? maintenanceOf(id) : undefined,
+          maintenance: async (request) => locate(id) ? maintenanceOf(id, request) : undefined,
           programKey: () => executableFingerprint(locate(id)),
           newThreadCatalog: () => newThreadCatalog(id),
         };

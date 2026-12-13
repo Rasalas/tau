@@ -3,8 +3,7 @@ import { ACKNOWLEDGED_KEY, SUBSCRIPTION_LOGIN_EXTENSION_ID } from "./protocol.js
 
 /**
  * What Tau says before a model is used through a subscription login Pi
- * performs. Pi offers those logins as a core feature, so Tau offers them too;
- * fairness means saying at the point of choice what the vendor's terms say.
+ * performs. A saved Antigravity login always points back to the official runtime.
  * Researched in docs/research/subscription-and-third-party-tools.md.
  */
 export interface SubscriptionLoginWarning {
@@ -12,6 +11,7 @@ export interface SubscriptionLoginWarning {
   message: string;
   /** The vendor's own statement, when there is one to point at. */
   source?: string;
+  blocked?: boolean;
 }
 
 const PROVIDER_NAMES: Record<string, string> = {
@@ -58,9 +58,10 @@ export function subscriptionLoginWarning(provider: string): SubscriptionLoginWar
   if (provider === "google" || provider === "google-antigravity") {
     return {
       title: "Antigravity subscription login",
-      message: "This signs in to Google with your Antigravity subscription. Google allows that login only in its own apps "
-        + "and has restricted accounts that used it elsewhere. Your account may be restricted or banned. "
-        + "To stay within the terms, use a Gemini API key.",
+      message: "Google permits the official Antigravity CLI through ACP. Direct use of its subscription credentials in Pi can lead to suspension of Antigravity access. "
+        + "Choose Antigravity under Settings → Runtimes, or use a Gemini API key in Pi.",
+      source: "https://antigravity.google/terms/",
+      blocked: true,
     };
   }
   return {
@@ -72,7 +73,7 @@ export function subscriptionLoginWarning(provider: string): SubscriptionLoginWar
 }
 
 /** One line for lists that mark such models. */
-export const SUBSCRIPTION_LOGIN_NOTE = "Anthropic and Google allow their subscription logins only in their own apps; Tau asks once before the first use of such a model.";
+export const SUBSCRIPTION_LOGIN_NOTE = "Tau asks once before the first use of an Anthropic subscription through Pi. Use the Antigravity runtime for an Antigravity subscription.";
 
 type Acknowledgements = Pick<PreferencesStore, "value" | "setValue">;
 

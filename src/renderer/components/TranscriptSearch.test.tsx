@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { UiMessage } from "../../shared/contracts";
+import { domKeybindingContext } from "../keybinding-context";
 import { FIND_DEBOUNCE_MS, TranscriptSearch } from "./TranscriptSearch";
 
 beforeEach(() => { vi.useFakeTimers(); });
@@ -82,6 +83,28 @@ describe("TranscriptSearch", () => {
     expect(onJump).toHaveBeenLastCalledWith("m5");
     press("Enter", true);
     expect(onJump).toHaveBeenLastCalledWith("m3");
+  });
+
+  it.each(["MacIntel", "Win32"])("uses the platform find shortcuts only in the search input on %s", async (platform) => {
+    const mock = vi.spyOn(navigator, "platform", "get").mockReturnValue(platform);
+    try {
+      const onJump = vi.fn();
+      const mod = platform === "MacIntel" ? { metaKey: true } : { ctrlKey: true };
+      render(<TranscriptSearch messages={[message("m1", "quartz"), ...loaded]} onJump={onJump} onClose={vi.fn()} />);
+      await type("quartz");
+      const input = screen.getByRole("textbox");
+      expect(domKeybindingContext()("threadFindFocus")).toBe(true);
+      expect(fireEvent.keyDown(input, { ...mod, key: "g" })).toBe(false);
+      expect(onJump).toHaveBeenLastCalledWith("m3");
+      expect(fireEvent.keyDown(input, { ...mod, key: "G", shiftKey: true })).toBe(false);
+      expect(onJump).toHaveBeenLastCalledWith("m5");
+      for (const modifiers of [{}, { ...mod, altKey: true }, { ctrlKey: true, metaKey: true }, { ...mod, isComposing: true }]) {
+        expect(fireEvent.keyDown(input, { key: "g", ...modifiers })).toBe(true);
+      }
+      screen.getByRole("button", { name: "Older match" }).focus();
+      expect(domKeybindingContext()("threadFindFocus")).toBe(false);
+      expect(onJump).toHaveBeenCalledTimes(3);
+    } finally { mock.mockRestore(); }
   });
 
   it("takes the whole thread's answer once it arrives and keeps its place while the match is in it", async () => {

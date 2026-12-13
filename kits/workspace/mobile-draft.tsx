@@ -16,7 +16,7 @@ function Machine({ source, snapshot, actions }: RegionProps & { source: ReturnTy
   if (!machine) return null;
   return <>
     <button type="button" className="mobile-draft-machine" onClick={() => setOpen(true)} aria-haspopup="dialog" aria-expanded={open} disabled={machine.moving}>
-      {machine.icon}<span>on {machine.name}</span><ChevronDown size={16} className="chev" aria-hidden />
+      {machine.icon}<span>on <bdi>{machine.name}</bdi></span><ChevronDown size={16} className="chev" aria-hidden />
     </button>
     {open ? <Sheet title="Run on" onClose={() => setOpen(false)}><source.Section {...(snapshot ? { snapshot } : {})} actions={actions} touch /></Sheet> : null}
   </>;

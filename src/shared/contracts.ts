@@ -219,6 +219,12 @@ export interface UiModel {
   reasoning?: boolean;
   /** When the model came out, `YYYY-MM-DD` (or `YYYY-MM`), where models.dev knows it. */
   releasedAt?: string;
+  /** First addition after an established catalog, not a publication date. */
+  availableSince?: number;
+  /** A replacement offered on this same runtime and provider, by model id. */
+  upgrade?: string;
+  /** Explicitly retired by the provider. Absence does not imply retirement. */
+  deprecated?: boolean;
 }
 
 /** A subscription login, an API key, a free offering, or a model on the user's own machine. */
@@ -272,6 +278,8 @@ export interface RuntimeToolVersion {
 
 /** Settings → Runtimes: how this machine's Tau keeps the agent CLIs current. */
 export interface UiRuntimeToolsState {
+  /** Public model data is checked independently of CLI installation and updates. */
+  modelCatalog?: { state: "waiting" | "ready" | "offline" | "stale"; checkedAt?: number };
   /** "Keep agent tools up to date"; undefined until the user answered once. */
   automatic?: boolean;
   /** Why this Tau runs no update at all (safe mode, a test instance). */

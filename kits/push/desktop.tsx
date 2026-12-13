@@ -10,6 +10,7 @@ import {
   SettingRow,
   SettingsSection,
   SettingsState,
+  Switch,
   TextField,
   ValueList,
   errorMessage,
@@ -20,6 +21,7 @@ import {
   AWAY_MINUTES,
   DEFAULT_AWAY_MINUTES,
   DEFAULT_PUSH_CONTENT,
+  PUSH_ATTENTION_KEY,
   PUSH_AWAY_KEY,
   PUSH_CONTENT_KEY,
   PUSH_EXTENSION_ID as ID,
@@ -213,6 +215,21 @@ function usePushStatus(context: DesktopExtensionContext, store: StatusStore, onN
   return { status, error, act };
 }
 
+const attentionRow = { id: "setting-push-attention", label: "Only when a thread needs me", keywords: ["push", "phone", "finished", "completed", "questions", "approval"] };
+
+function AttentionRow({ context }: { context: DesktopExtensionContext }) {
+  const attention = useSetting<boolean>(`options.${ID}.${PUSH_ATTENTION_KEY}`, {
+    defaultValue: false,
+    read: (raw) => typeof raw === "boolean" ? raw : undefined,
+    offline: (value) => context.preferences.setOption(ID, PUSH_ATTENTION_KEY, value),
+  });
+  return <SettingRow id={attentionRow.id} title={attentionRow.label}
+    description="Skip successful completions on all phones paired with this machine. Keep alerts for questions, approvals, handoffs and failures. Desktop alerts stay the same."
+    setting={attention}
+    control={<Switch label={attentionRow.label} checked={attention.value} onChange={attention.set} />}
+  />;
+}
+
 /** Notifications' sections for the phone: what a push says, when the phone hears, how it travels, and the phones that asked. */
 function createPhoneSections(context: DesktopExtensionContext, store: StatusStore) {
   return function PushPhoneSections({ onNotify }: SettingsSectionProps) {
@@ -246,6 +263,7 @@ function createPhoneSections(context: DesktopExtensionContext, store: StatusStor
           />
         </SettingsSection>
         <SettingsSection title="When your phone hears">
+          <AttentionRow context={context} />
           <SettingRow
             id="setting-push-away"
             title="After you left Tau for"
@@ -356,6 +374,7 @@ function createKeySections(context: DesktopExtensionContext, store: StatusStore)
 
 /** The rows the Settings search finds in the sections under Notifications; each id is a row's. */
 export const PUSH_ROWS = [
+  attentionRow,
   { id: "setting-push-content", label: "Content", keywords: ["push", "notification text", "excerpt", "title only", "phone"] },
   { id: "setting-push-away", label: "After you left Tau for", keywords: ["push", "away", "idle", "phone"] },
   { id: "setting-push-route", label: "Route", keywords: ["push", "relay", "end-to-end", "encrypted", "direct"] },
@@ -380,6 +399,10 @@ const push: DesktopExtension = {
   activate(context) {
     const store = new StatusStore();
     const stops = [
+      context.registerSettingsSection({
+        id: "push.attention", page: "notifications.settings", order: 20, profiles: ["compact"], rows: [attentionRow],
+        Component: () => <SettingsSection title="Phone notifications"><AttentionRow context={context} /></SettingsSection>,
+      }),
       // The page Push had before opens Notifications.
       context.registerSettingsSection({ id: "push.phone", page: "notifications.settings", order: 20, profiles: ["desktop", "web"], replaces: ["push.settings"], rows: PUSH_ROWS, Component: createPhoneSections(context, store) }),
       context.registerSettingsSection({ id: "push.keys", page: "notifications.settings", order: 20, advanced: true, profiles: ["desktop", "web"], rows: PUSH_KEY_ROWS, Component: createKeySections(context, store) }),

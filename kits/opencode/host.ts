@@ -323,10 +323,11 @@ export function createOpenCodeHostExtension(options: OpenCodeHostExtensionOption
         };
       };
       /** How the local CLI is installed and what updates it; nothing for a server Tau only connects to. */
-      const maintenanceOf = async (id: string): Promise<RuntimeToolMaintenance | undefined> => {
+      const maintenanceOf = async (id: string, request?: { checkedSince: number }): Promise<RuntimeToolMaintenance | undefined> => {
         if (servers.get(id)) return undefined;
         const { path, version } = await cli(id);
         return cliMaintenance({
+          ...request,
           tool: "opencode",
           path,
           ...(version ? { installed: version } : {}),
@@ -387,7 +388,7 @@ export function createOpenCodeHostExtension(options: OpenCodeHostExtensionOption
           },
           composerCommands: () => [],
           version: () => versionOf(id),
-          maintenance: async () => servers.get(id) || !locate(id) ? undefined : maintenanceOf(id),
+          maintenance: async (request) => servers.get(id) || !locate(id) ? undefined : maintenanceOf(id, request),
           programKey: async () => servers.get(id) ? undefined : executableFingerprint(locate(id)),
           // The connected providers' models; the host keeps the answer and asks again now and then.
           newThreadCatalog: async () => {

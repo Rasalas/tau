@@ -54,6 +54,29 @@ describe("SessionInfoIndex", () => {
     expect((await new SessionInfoIndex().list(readFiles)).complete).toBe(false);
   });
 
+  it("titles Pi imports from their prompt and refreshes only old skill placeholders", async () => {
+    const root = await directory();
+    const file = join(root, "cache.json");
+    const block = '<skill name="review" location="/private/review/SKILL.md">\n' + "internal ".repeat(100) + "\n</skill>";
+    await writeFile(join(root, "request.jsonl"), session("one") + message(block + "\n\nRename the fixture.", 1));
+    await writeFile(join(root, "skill.jsonl"), session("two") + message(block, 2));
+    await writeFile(join(root, "broken.jsonl"), session("three") + message(block.slice(0, -4), 3));
+    const index = new SessionInfoIndex(root, { file });
+    const { infos } = await index.list();
+    expect(infos.map((info) => info.firstMessage).sort()).toEqual(["/skill:review", "Rename the fixture.", "Skill invocation"]);
+    await index.dispose();
+    const { readFile } = await import("node:fs/promises");
+    const data = await readFile(file, "utf8");
+    expect(data).not.toMatch(/internal|private/u);
+    const previous = JSON.parse(data.replace("Rename the fixture.", "Skill invocation"));
+    await writeFile(file, JSON.stringify({ ...previous, version: 1 }));
+    vi.mocked(createReadStream).mockClear();
+    const restored = new SessionInfoIndex(root, { file });
+    expect((await restored.list()).infos.find((info) => info.id === "one")?.firstMessage).toBe("Rename the fixture.");
+    expect(createReadStream).toHaveBeenCalledTimes(2);
+    await restored.dispose();
+  });
+
   it("reads past a stamp collision and replaces the stale cache entry", async () => {
     const root = await directory();
     const path = join(root, "one.jsonl");

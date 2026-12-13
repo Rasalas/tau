@@ -4,7 +4,7 @@ import { readdir, readFile, stat } from "node:fs/promises";
 import type { Dirent } from "node:fs";
 import { join } from "node:path";
 import type { DesktopExtensionBundle, DesktopExtensionLoadResult, ExtensionPackageSummary } from "../shared/contracts.js";
-import { bundleDesktopExtension, themeExtensionModule, type BundleOptions } from "./desktop-extensions.js";
+import { bundleKitDesktopExtension, themeExtensionModule, type BundleOptions } from "./desktop-extensions.js";
 import {
   MANIFEST_FILE,
   absoluteSourceMapLink,
@@ -341,7 +341,7 @@ async function desktopHalf(kit: BundledKit, entry: string, options: BundleOption
   const key = `${info.mtimeMs}:${info.size}:${JSON.stringify(options.sharedExports)}`;
   const cached = desktopCache.get(entry);
   if (cached?.key === key) return cached.code;
-  const code = await bundleDesktopExtension(entry, options);
+  const code = await bundleKitDesktopExtension(entry, options);
   desktopCache.set(entry, { key, code });
   return code;
 }

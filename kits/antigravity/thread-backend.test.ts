@@ -4,12 +4,13 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { TurnActivityStore, type BackendPrompt, type ExtensionUiAnswer, type ThreadRuntimeEvent, type UiMessage, type UiToolRun } from "tau/host-extension";
-import type { AcpContentBlock, AcpPermissionRequest, AcpPermissionResponse, AcpSelectOption, AcpSessionSetup } from "./acp-session.js";
+import type { AcpConfigOption, AcpContentBlock, AcpPermissionRequest, AcpPermissionResponse, AcpSelectOption, AcpSessionSetup } from "./acp-session.js";
 import type { AcpPromptResponse, AcpSessionUpdate } from "../_acp/events.js";
 import { createAntigravityRuntimeAdapter } from "./runtime-adapter.js";
 import { AntigravitySessionStore } from "./session-store.js";
 import { AntigravityThreadRuntimeBackend, promptBlocks, type AntigravitySessionInput, type AntigravitySessionLike } from "./thread-backend.js";
 import { until } from "../_acp/fake.js";
+import { AcpRequestError } from "../_acp/client.js";
 
 const directories: string[] = [];
 afterEach(async () => { await Promise.all(directories.splice(0).map((directory) => rm(directory, { recursive: true, force: true }))); });
@@ -31,16 +32,22 @@ class FakeSession implements AntigravitySessionLike {
   readonly initialized = { protocolVersion: 1, agentCapabilities: { promptCapabilities: { image: true }, sessionCapabilities: { resume: {} } } };
   readonly calls: string[] = [];
   private cancelRequested?: () => void;
-  constructor(readonly input: AntigravitySessionInput, private readonly script: Script, private readonly resumeFails = false) {}
+  constructor(readonly input: AntigravitySessionInput, private readonly script: Script, private readonly resumeFails: boolean | Error = false) {}
   async newSession(): Promise<AcpSessionSetup> { this.calls.push("new"); this.sessionId = "acp-1"; return { sessionId: "acp-1" }; }
   async resumeSession(sessionId: string): Promise<AcpSessionSetup> {
     this.calls.push(`resume:${sessionId}`);
+    if (this.resumeFails instanceof Error) throw this.resumeFails;
     if (this.resumeFails) throw new Error("session not found");
     this.sessionId = sessionId;
     return { sessionId };
   }
   modelOptions(): AcpSelectOption[] { return [{ value: "gemini-3.8-flash-low", name: "Gemini 3.8 Flash (Low)" }, { value: "gemini-3.8-flash-high", name: "Gemini 3.8 Flash (High)" }, { value: "m-claude", name: "Claude Sonnet 4.5 (Thinking)" }]; }
   modeOptions(): AcpSelectOption[] { return [{ value: "default", name: "Default" }, { value: "yolo", name: "Turbo" }]; }
+  configOptions?: AcpConfigOption[];
+  async setConfigOption(id: string, value: string): Promise<void> {
+    this.calls.push([id, value].join(":"));
+    this.configOptions!.find((option) => option.id === id)!.currentValue = value;
+  }
   private model = "gemini-3.8-flash-high";
   currentModel(): string | undefined { return this.model; }
   async setModel(modelId: string): Promise<void> { this.calls.push(`model:${modelId}`); this.model = modelId; }
@@ -56,7 +63,7 @@ class FakeSession implements AntigravitySessionLike {
   async close(): Promise<void> { this.closed = true; this.input.onExit(undefined); }
 }
 
-function harness(store: AntigravitySessionStore, script: Script, options: { activity?: TurnActivityStore; ask?: (prompt: BackendPrompt) => Promise<ExtensionUiAnswer>; level?: "read-only" | "ask" | "full"; resumeFails?: boolean; cachedModels?: AcpSelectOption[]; billing?: "subscription" | "api-key"; cancelPrompts?: () => void } = {}) {
+function harness(store: AntigravitySessionStore, script: Script, options: { activity?: TurnActivityStore; ask?: (prompt: BackendPrompt) => Promise<ExtensionUiAnswer>; level?: "read-only" | "ask" | "full"; resumeFails?: boolean | Error; cachedModels?: AcpSelectOption[]; billing?: "subscription" | "api-key"; cancelPrompts?: () => void } = {}) {
   const events: ThreadRuntimeEvent[] = [];
   const sessions: FakeSession[] = [];
   const reportedModels: AcpSelectOption[][] = [];
@@ -129,6 +136,18 @@ describe("AntigravityThreadRuntimeBackend", () => {
       expect.objectContaining({ provider: "google", model: "gemini-3.8-flash-high", inputTokens: 5, outputTokens: 2, turns: 1, at: expect.any(Number) }),
       expect.objectContaining({ provider: "google", turns: 1, at: expect.any(Number) }),
     ]);
+  });
+
+  it("preserves the session id when the CLI requires a new sign-in, even on a misleading session error", async () => {
+    const store = await scratchStore();
+    await store.ensure("thread", "/repo");
+    await store.setAcpSession("thread", "/repo", "keep");
+    const error = new AcpRequestError("session/resume", -32000, "Session not found. Authentication required.");
+    const { backend, sessions } = harness(store, reply("unexpected"), { resumeFails: error });
+    await backend.start("resume");
+    await expect(backend.prompt({ text: "go", delivery: "prompt" })).rejects.toThrow("Sign in to Antigravity again");
+    expect(sessions[0]!.calls).toEqual(["resume:keep"]);
+    expect((await store.get("thread"))?.acpSessionId).toBe("keep");
   });
 
   it("starts afresh when the agent no longer knows the stored session, and applies the chosen model", async () => {
@@ -205,6 +224,33 @@ describe("AntigravityThreadRuntimeBackend", () => {
     const settled = events.filter((event) => event.type === "turn-settled").map((event) => event.status);
     expect(settled).toEqual(["interrupted", "completed", "completed"]);
     release();
+  });
+
+  it("learns an ACP select for the current model, checks the values and forgets the choice on switch", async () => {
+    const store = await scratchStore();
+    const { backend, sessions, reportedModels } = harness(store, reply("ok"));
+    await backend.start("create");
+    await backend.prompt({ text: "hi", delivery: "prompt" });
+    const live = sessions[0]!;
+    const write = backend.capabilities.catalogWrite!;
+    expect(backend.catalogView().thinkingLevels).toEqual([]);
+    live.configOptions = [{ type: "select", id: "agent-thought", name: "Thinking", category: "thought_level", currentValue: "low",
+      options: [{ group: "levels", name: "Levels", options: [{ value: "low", name: "Low" }, { value: "high", name: "High" }] }] }];
+    live.update({ sessionUpdate: "config_option_update", configOptions: live.configOptions });
+    expect(backend.catalogView()).toMatchObject({ thinkingLevel: "low", thinkingLevels: ["low", "high"] });
+    expect(reportedModels.at(-1)?.[1]).toMatchObject({ efforts: ["low", "high"] });
+    expect(reportedModels.at(-1)?.[0]).not.toHaveProperty("efforts");
+    await expect(write.setThinkingLevel("max")).rejects.toThrow("does not offer");
+    await write.setThinkingLevel("high");
+    expect(live.calls.at(-1)).toBe("agent-thought:high");
+    expect(backend.catalogView().thinkingLevel).toBe("high");
+    expect((await store.get("thread"))?.effort).toBe("high");
+    live.configOptions = [];
+    await write.setModel("anthropic", "m-claude");
+    expect(backend.catalogView().thinkingLevels).toEqual([]);
+    expect((await store.get("thread"))?.effort).toBeUndefined();
+    await expect(write.setThinkingLevel("high")).rejects.toThrow("does not offer");
+    await backend.dispose();
   });
 
   it("lists the models a past session reported before a new one exists, and reports them once it does", async () => {

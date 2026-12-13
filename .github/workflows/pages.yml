@@ -1,7 +1,7 @@
 name: Website
 
 # The landing page (site/), the docs rendered from the repository's Markdown and
-# the signed model catalog (catalog/models.json), on GitHub Pages. Pages needs a
+# the generated model catalog with reviewed exceptions, on GitHub Pages. Pages needs a
 # public repository on the free plan.
 on:
   push:
@@ -12,8 +12,11 @@ on:
       - 'CONTRIBUTING.md'
       - 'examples/review-button/**'
       - 'scripts/site/**'
+      - 'src/main/pi-release-data.ts'
       - 'catalog/**'
       - '.github/workflows/pages.yml'
+  schedule:
+    - cron: '21 */6 * * *'
   workflow_dispatch:
 
 permissions:
@@ -25,10 +28,34 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
+  # No release credentials in the job which processes upstream data.
+  discover:
+    if: github.repository == 'Rasalas/tau' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      changed: ${{ steps.models.outputs.changed }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: 22
+      - id: models
+        run: node scripts/site/refresh-model-catalog.mjs
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        if: github.event_name != 'schedule' || steps.models.outputs.changed == 'true'
+        with:
+          name: discovered-models
+          path: site/catalog/models.json
+          retention-days: 1
+
   # Installed hosts take models.json only with a signature by the release key;
   # only this job holds it, and it runs no npm install.
   catalog:
-    if: github.repository == 'Rasalas/tau'
+    needs: discover
+    if: github.repository == 'Rasalas/tau' && (github.event_name != 'schedule' || needs.discover.outputs.changed == 'true')
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     environment: release
@@ -39,7 +66,10 @@ jobs:
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
           node-version: 22
-      - run: node scripts/site/build-model-catalog.mjs
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: discovered-models
+          path: site/catalog
       - name: Sign with the release key
         env:
           TAU_RELEASE_SIGNING_KEY: ${{ secrets.TAU_RELEASE_SIGNING_KEY }}

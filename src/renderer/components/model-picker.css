@@ -183,7 +183,7 @@
 /* A runtime whose models are not on hand: why, and what to do. */
 .model-runtime-pane {
   flex: 1; display: flex; flex-direction: column; align-items: flex-start; gap: 10px;
-  padding: 14px 12px; color: var(--ink-2);
+  padding: 14px 12px; color: var(--ink-2); min-height: 0; overflow: auto; overflow-wrap: anywhere;
 }
 .model-runtime-pane > p { margin: 0; max-width: 400px; font-size: calc(var(--text-sm) + .5px); line-height: 1.6; color: var(--muted); }
 .model-runtime-pane .runtime-pane-icon { margin-left: 0; }
@@ -247,3 +247,14 @@ body[data-profile="compact"] .model-row-action:not(.model-star.on) { opacity: 1;
 body[data-profile="compact"] .model-hide { display: none; }
 body[data-profile="compact"] :is(.model-note-action, .model-runtime-pane-actions > button) { min-height: var(--touch-target); padding-inline: 14px; font-size: var(--text-sm); }
 
+
+.model-picker-content.stacked .model-rail button.active::after {
+  top: auto; bottom: -4px; right: 50%; width: 20px; height: 3px; translate: 50% 0; border-radius: 3px 3px 0 0;
+}
+@media (forced-colors: active) {
+  .model-rail button.active::after { forced-color-adjust: none; background: Highlight; }
+  .model-row.selected, .model-pill.on { outline: 2px solid Highlight; outline-offset: -2px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .model-rail button, .model-search { transition: none; }
+}

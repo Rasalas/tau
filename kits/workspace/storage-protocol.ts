@@ -41,6 +41,8 @@ export type CleanupBlocker =
   | "not-recorded"
   | "missing"
   | "inspection-failed"
+  | "git-operation"
+  | "submodule-files"
   | "outside-worktrees-dir"
   | "not-linked"
   | "host-workspace"

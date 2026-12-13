@@ -11,6 +11,12 @@ Settings → Notifications → **When your phone hears** says otherwise) goes to
 in the meantime is dropped. A window that only has focus but has not been used counts as
 away, and so does a window you left for another app.
 
+To skip pushes for successful turns, enable **Only when a thread needs me**
+in **Settings → Notifications**. It applies to every phone paired with this
+machine. Questions, approval requests, handoffs and failures still follow
+the event and quiet hours settings. Desktop alerts stay the same. The
+setting is off by default.
+
 Apple and Google deliver to the app `de.tbuck.tau` only for a sender that proves it holds
 the app's APNs key or the Firebase project's credentials. Your machine does not have
 them, and never should. So there are two routes, chosen per platform:

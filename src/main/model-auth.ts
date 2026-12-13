@@ -1,3 +1,4 @@
+import { ANTIGRAVITY_LOGIN_HELP, antigravityOAuth } from "./model-login.js";
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 
 /** One of Pi's model providers, how it signs in and whether it is set up. */
@@ -81,13 +82,14 @@ export function createModelAuth(options: ModelAuthOptions): HostModelAuthService
           ...(status.label ? { label: status.label } : {}),
           ...(kind ? { stored: kind } : {}),
           ...(apiKey ? { apiKey: { name: apiKey.name, interactive: typeof apiKey.login === "function" } } : {}),
-          ...(oauth ? { oauth: { name: oauth.name, ...(oauth.loginLabel ? { label: oauth.loginLabel } : {}), subscription: oauth.isSubscription === true } } : {}),
+          ...(oauth && !antigravityOAuth(entry.id, oauth.isSubscription === true) ? { oauth: { name: oauth.name, ...(oauth.loginLabel ? { label: oauth.loginLabel } : {}), subscription: oauth.isSubscription === true } } : {}),
           ...(baseUrl ? { baseUrl } : {}),
         };
       }).sort((left, right) => left.name.localeCompare(right.name));
     },
     login: async (providerId, type, interaction) => {
       const { runtime, found } = await provider(providerId);
+      if (type === "oauth" && antigravityOAuth(providerId, found.auth.oauth?.isSubscription === true)) throw new Error(ANTIGRAVITY_LOGIN_HELP);
       if (type === "oauth" ? !found.auth.oauth : !found.auth.apiKey?.login) throw new Error(`${found.name} has no ${type === "oauth" ? "sign-in" : "key to enter"}.`);
       await runtime.login(providerId, type, interaction);
       // A provider whose models come from its account (a gateway) names them only once signed in.

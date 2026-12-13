@@ -60,11 +60,24 @@ describe("RuntimeCatalogStore", () => {
     await vi.waitFor(() => expect(store.get("pi")).toEqual({ status: "ready", catalog: pi }));
     expect(list).toHaveBeenLastCalledWith(true, {});
     expect(views.at(-1)?.get("codex")).toMatchObject({ status: "ready" });
+    expect(views).toHaveLength(2);
     expect(views.at(-2)).not.toBe(views.at(-1));
 
     store.refresh();
     await vi.waitFor(() => expect(list).toHaveBeenCalledTimes(2));
     expect(list).toHaveBeenLastCalledWith(true, { codex: 7, pi: 5 });
+  });
+
+  it("keeps a newer event when a slow list or a failed single request finishes later", async () => {
+    const store = new RuntimeCatalogStore(port(async () => { throw new Error("offline"); }, async () => [{ ...CATALOG, checkedAt: 4 }]));
+    store.request("codex");
+    const listing = store.refresh();
+    store.apply({ ...CATALOG, checkedAt: 7 });
+    const latest = store.all();
+    await listing;
+    store.apply({ ...CATALOG, checkedAt: 7 });
+    expect(store.all()).toBe(latest);
+    expect(store.get("codex")).toMatchObject({ status: "ready", catalog: { checkedAt: 7 } });
   });
 
   it("takes what the host holds without having it revalidate, and still revalidates when a picker opens", async () => {

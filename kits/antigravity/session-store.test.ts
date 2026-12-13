@@ -27,11 +27,12 @@ describe("AntigravitySessionStore", () => {
     await store.setTitle("thread", "/repo", "  Greeting  ", "derived");
     await store.recordUsage("thread", "/repo", { inputTokens: 1, outputTokens: 2, cacheReadTokens: 0, cacheWriteTokens: 0, totalTokens: 3, costUsd: 0, turns: 1 });
     await store.setModel("thread", "/repo", "gemini-3.8-flash-low");
+    await store.setEffort("thread", "/repo", "high");
     await expect(store.ensure("thread", "/elsewhere")).rejects.toThrow(/another workspace/u);
 
     const reloaded = makeSessionStore({ filePath });
     const record = await reloaded.get("thread");
-    expect(record).toMatchObject({ backendKind: "antigravity", acpSessionId: "acp-1", title: "Greeting", titleSource: "derived", model: "gemini-3.8-flash-low", usage: { totalTokens: 3 } });
+    expect(record).toMatchObject({ backendKind: "antigravity", acpSessionId: "acp-1", title: "Greeting", titleSource: "derived", effort: "high", model: "gemini-3.8-flash-low", usage: { totalTokens: 3 } });
     // The ids the transcript showed come back, so tool cards anchored to them find them.
     expect(record?.messages).toEqual([{ id: "u", role: "user", text: "hi", timestamp: 1, clientMessageId: "c1" }, { id: "a", role: "assistant", text: "hello", timestamp: 2 }]);
     expect((await reloaded.list("/repo")).map((entry) => entry.tauThreadId)).toEqual(["thread"]);
@@ -49,6 +50,22 @@ describe("AntigravitySessionStore", () => {
     // An empty report never wipes what the last session knew.
     await store.setModels([]);
     expect(await makeSessionStore({ filePath }).listModels()).toEqual([{ value: "gemini-3.8-flash-low", name: "Gemini 3.8 Flash (Low)" }]);
+  });
+
+  it("combines levels learned separately, clears withdrawn options and drops the catalog on account changes", async () => {
+    const directory = await mkdtemp(join(tmpdir(), "tau-agy-store-"));
+    directories.push(directory);
+    const filePath = join(directory, "sessions.json");
+    const store = makeSessionStore({ filePath });
+    const first = { value: "a", name: "A" };
+    const second = { value: "b", name: "B" };
+    await store.setModels([{ ...first, efforts: ["high"] }, second]);
+    await store.setModels([first, { ...second, efforts: ["low", "medium"] }]);
+    expect(await makeSessionStore({ filePath }).listModels()).toEqual([{ ...first, efforts: ["high"] }, { ...second, efforts: ["low", "medium"] }]);
+    await store.setModels([{ ...first, efforts: [] }, second]);
+    expect((await store.listModels())[0]).toEqual(first);
+    await store.clearModels();
+    expect(await makeSessionStore({ filePath }).listModels()).toEqual([]);
   });
 
   it("hands a thread's record to the trash and takes the same record back", async () => {

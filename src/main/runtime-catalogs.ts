@@ -1,3 +1,7 @@
+import { isDeepStrictEqual } from "node:util";
+import type { followModelCatalog } from "./model-updates.js";
+import { modelChanges } from "./model-successors.js";
+import { modelDate } from "../shared/model-date.js";
 import type { HostPreparationQueue, PreparedWork } from "./host-preparation-queue.js";
 import type {
   RuntimeCapabilities,
@@ -11,8 +15,8 @@ import type { HostCatalogModel, HostRuntimeNewThreadCatalog } from "./host-exten
 import type { ModelPriceBook } from "./model-price-book.js";
 import { readPersistedJson, writePersistedJson, type PersistedJsonLogger } from "./persisted-json.js";
 
-/** 2 keeps `apiModelId`, 3 Pi's levels; an older answer is served but asked again as if old. */
-const VERSION = 3;
+/** 2 keeps `apiModelId`, 3 Pi's levels, 4 release dates and deprecations; an older answer is served but asked again as if old. */
+const VERSION = 4;
 /** A client that opens a picker gets an answer this old as it is; an older one is asked again behind it. */
 const FRESH_MS = 10 * 60_000;
 /** At start an answer from disk younger than this stands; the programs are not started for it. */
@@ -30,7 +34,7 @@ export interface RuntimeCatalogSource {
   readonly capabilities?: RuntimeCapabilities;
   /** The answer already carries price and limits; the book is not consulted. */
   readonly complete?: boolean;
-  load(): Promise<HostRuntimeNewThreadCatalog | undefined>;
+  load(options?: { fresh: boolean }): Promise<HostRuntimeNewThreadCatalog | undefined>;
   /** Changes with the program behind the answer (`executableFingerprint`); an answer held for another is asked again. */
   programKey?(): Promise<string | undefined>;
 }
@@ -79,12 +83,35 @@ interface Held {
  */
 export class RuntimeCatalogs {
   private readonly held = new Map<ThreadBackendKind, Held>();
-  private readonly asking = new Map<ThreadBackendKind, Promise<HeldRuntimeCatalog>>();
+  private readonly asking = new Map<ThreadBackendKind, { owner: object; fresh: boolean; result: Promise<HeldRuntimeCatalog | undefined> }>();
   private restored?: Promise<void>;
   private timer?: ReturnType<typeof setTimeout>;
   private warmed = false;
-  private readonly preparing = new Map<ThreadBackendKind, { work: PreparedWork<void>; maxAge: number }>();
+  private readonly preparing = new Map<ThreadBackendKind, { owner: object; work: PreparedWork<void>; maxAge: number }>();
   private disposed = false;
+  private updates?: ReturnType<typeof followModelCatalog>;
+
+  follow(updates: ReturnType<typeof followModelCatalog>): void {
+    this.updates?.dispose();
+    this.updates = updates;
+  }
+
+  metadataStatus() {
+    return this.updates?.status();
+  }
+
+  async refreshMetadata(): Promise<void> {
+    await this.updates?.refresh();
+  }
+
+  /** Reuse the background queue so a refresh never starts all CLIs together. */
+  async revalidate(maxAge = this.options.freshMs ?? FRESH_MS): Promise<void> {
+    await this.restore();
+    for (const source of this.options.sources()) {
+      if (this.disposed) return;
+      await this.prepare(source, maxAge);
+    }
+  }
   private writing: Promise<void> = Promise.resolve();
 
   constructor(private readonly options: RuntimeCatalogsOptions) {}
@@ -97,11 +124,12 @@ export class RuntimeCatalogs {
   async list(revalidate = false, known: Readonly<Record<string, number>> = {}): Promise<UiRuntimeCatalog[]> {
     await this.restore();
     const sources = this.options.sources();
+    if (revalidate) this.updates?.catchUp();
     if (revalidate) await Promise.all(sources.map(async (source) => {
       if (this.stale(source, this.options.freshMs ?? FRESH_MS) || await this.programChanged(source)) this.askLater(source);
     }));
     return sources.flatMap((source) => {
-      const held = this.held.get(source.kind);
+      const held = this.forSource(source);
       const sent = held?.catalog.checkedAt !== undefined && known[source.kind] === held.catalog.checkedAt;
       return held && !sent ? [served(held.catalog, source)] : [];
     });
@@ -112,9 +140,11 @@ export class RuntimeCatalogs {
     await this.restore();
     const source = this.options.sources().find((candidate) => candidate.kind === kind);
     if (!source) return undefined;
-    const held = this.held.get(kind);
-    if (!held) return served(await this.ask(source), source);
-    if (await this.programChanged(source)) return served(await this.ask(source), source);
+    const held = this.forSource(source);
+    if (!held || await this.programChanged(source)) {
+      const answer = await this.ask(source, Boolean(held));
+      return answer && served(answer, source);
+    }
     if (this.stale(source, this.options.freshMs ?? FRESH_MS)) this.askLater(source);
     return served(held.catalog, source);
   }
@@ -122,7 +152,7 @@ export class RuntimeCatalogs {
   /** Every catalog on hand, as held (with `apiModelId`); nothing is asked. */
   async onHand(): Promise<HeldRuntimeCatalog[]> {
     await this.restore();
-    return [...this.held.values()].map((entry) => entry.catalog);
+    return this.options.sources().flatMap((source) => this.forSource(source)?.catalog ?? []);
   }
 
   /** Reads the disk and, once start-up is over, asks every runtime whose answer is missing or old. */
@@ -138,10 +168,10 @@ export class RuntimeCatalogs {
   }
 
   /** Asks one runtime again now, however fresh its answer: what it may run on changed (a sign-in). */
-  recheck(kind: ThreadBackendKind): Promise<void> {
+  recheck(kind: ThreadBackendKind, fresh = true): Promise<void> {
     const source = this.options.sources().find((candidate) => candidate.kind === kind);
     if (!source || this.disposed) return Promise.resolve();
-    return this.ask(source).then(() => undefined, () => undefined);
+    return this.ask(source, fresh).then(() => undefined, () => undefined);
   }
 
   /** A backend registered or went; after start-up a new one is asked at once. */
@@ -156,30 +186,34 @@ export class RuntimeCatalogs {
 
   dispose(): void {
     this.disposed = true;
+    this.updates?.dispose();
     for (const { work } of this.preparing.values()) work.cancel();
     this.preparing.clear();
     if (this.timer) clearTimeout(this.timer);
     this.timer = undefined;
   }
 
-  private async warm(): Promise<void> {
-    await this.restore();
-    // One at a time: each may start its program.
-    for (const source of this.options.sources()) {
-      if (this.disposed) return;
-      await this.prepare(source, this.options.startMaxAgeMs ?? START_MAX_AGE_MS);
-    }
+  private warm(): Promise<void> {
+    return this.revalidate(this.options.startMaxAgeMs ?? START_MAX_AGE_MS);
+  }
+
+  /** Disk entries predate this process. In memory, a new owner is a new account or setup. */
+  private forSource(source: RuntimeCatalogSource): Held | undefined {
+    const held = this.held.get(source.kind);
+    return held?.owner === undefined || held.owner === source.owner ? held : undefined;
   }
 
   private stale(source: RuntimeCatalogSource, maxAgeMs: number): boolean {
-    const held = this.held.get(source.kind);
-    if (!held || (held.owner !== undefined && held.owner !== source.owner)) return true;
-    return this.now() - held.askedAt >= maxAgeMs;
+    const held = this.forSource(source);
+    if (!held) return true;
+    // Tolerate small clock corrections across restarts without making a
+    // timestamp far in the future suppress checks indefinitely.
+    return Math.abs(this.now() - held.askedAt) >= maxAgeMs;
   }
 
   /** The program behind a held answer was replaced; the version it reported is stale too. */
   private async programChanged(source: RuntimeCatalogSource): Promise<boolean> {
-    const held = this.held.get(source.kind);
+    const held = this.forSource(source);
     if (!held || !source.programKey || this.asking.has(source.kind)) return false;
     const key = await source.programKey().catch(() => undefined);
     if (key === undefined || key === held.programKey) return false;
@@ -195,59 +229,70 @@ export class RuntimeCatalogs {
   private prepare(source: RuntimeCatalogSource, maxAge: number): Promise<void | undefined> {
     if (this.disposed) return Promise.resolve();
     const existing = this.preparing.get(source.kind);
-    if (existing) { existing.maxAge = Math.min(existing.maxAge, maxAge); return existing.work.result; }
+    if (existing?.owner === source.owner) { existing.maxAge = Math.min(existing.maxAge, maxAge); return existing.work.result; }
+    existing?.work.cancel();
     const run = async () => {
       const current = this.options.sources().find((candidate) => candidate.kind === source.kind);
-      if (this.disposed || !current) return;
+      if (this.disposed || current?.owner !== source.owner) return;
       const changed = await this.programChanged(current);
       if (this.disposed) return;
       // A foreground revalidation can tighten this while the fingerprint is read.
       const age = this.preparing.get(source.kind)?.maxAge ?? maxAge;
-      if (this.stale(current, age) || changed) await this.ask(current).catch(() => undefined);
+      if (age === 0 || this.stale(current, age) || changed) await this.ask(current, changed).catch(() => undefined);
     };
     if (!this.options.preparation) return run();
     const work = this.options.preparation.schedule(run);
-    this.preparing.set(source.kind, { work, maxAge });
+    this.preparing.set(source.kind, { owner: source.owner, work, maxAge });
     void work.result.catch((error: unknown) => this.options.log("runtime-catalog.prepare-failed", String(error))).finally(() => { if (this.preparing.get(source.kind)?.work === work) this.preparing.delete(source.kind); });
     return work.result;
   }
 
-  private ask(source: RuntimeCatalogSource): Promise<HeldRuntimeCatalog> {
-    const running = this.asking.get(source.kind);
-    if (running) return running;
-    const asked = this.answer(source).finally(() => {
-      if (this.asking.get(source.kind) === asked) this.asking.delete(source.kind);
+  private ask(source: RuntimeCatalogSource, fresh = false): Promise<HeldRuntimeCatalog | undefined> {
+    if (!this.current(source)) return Promise.resolve(undefined);
+    const pending = this.asking.get(source.kind);
+    const running = pending?.owner === source.owner ? pending : undefined;
+    if (running && (!fresh || running.fresh)) return running.result;
+    // A user refresh that arrives during a cached probe needs one fresh answer.
+    // Queue it on the same lane and share it with all subsequent callers.
+    const start = () => this.answer(source, fresh);
+    const result = (running ? running.result.then(() => this.current(source) ? start() : undefined) : start()).finally(() => {
+      if (this.asking.get(source.kind)?.result === result) this.asking.delete(source.kind);
     });
-    this.asking.set(source.kind, asked);
-    return asked;
+    this.asking.set(source.kind, { owner: source.owner, fresh, result });
+    return result;
   }
 
-  private async answer(source: RuntimeCatalogSource): Promise<HeldRuntimeCatalog> {
+  private current(source: RuntimeCatalogSource): boolean {
+    return !this.disposed && this.options.sources().some((candidate) => candidate.kind === source.kind && candidate.owner === source.owner);
+  }
+
+  private async answer(source: RuntimeCatalogSource, fresh: boolean): Promise<HeldRuntimeCatalog | undefined> {
     const checkedAt = this.now();
     const programKey = await source.programKey?.().catch(() => undefined);
     let next: HeldRuntimeCatalog;
     try {
-      next = await this.normalized(source, await this.bounded(source), checkedAt);
+      next = await this.normalized(source, await this.bounded(source, fresh), checkedAt);
     } catch (error) {
       const note = error instanceof Error ? error.message : String(error);
       this.options.log("runtime-catalog.failed", `${source.kind}: ${note}`);
       // A runtime that failed once keeps the models it named last; the note says why they may be old.
-      const previous = this.held.get(source.kind)?.catalog;
+      const previous = this.forSource(source)?.catalog;
       next = previous && previous.models.length > 0
         ? { ...previous, status: "unavailable", note, checkedAt }
         : { kind: source.kind, models: [], thinkingLevels: {}, status: "unavailable", note, checkedAt };
     }
-    return this.keep(source, next, programKey);
+    // A login change can replace the source while its process is still answering.
+    return this.current(source) ? this.keep(source, next, programKey) : undefined;
   }
 
-  private bounded(source: RuntimeCatalogSource): Promise<HostRuntimeNewThreadCatalog | undefined> {
+  private bounded(source: RuntimeCatalogSource, fresh: boolean): Promise<HostRuntimeNewThreadCatalog | undefined> {
     const timeoutMs = this.options.timeoutMs ?? ASK_TIMEOUT_MS;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<never>((_resolve, reject) => {
       timer = setTimeout(() => reject(new Error(`It did not name its models within ${Math.round(timeoutMs / 1000)} s.`)), timeoutMs);
       timer.unref?.();
     });
-    return Promise.race([source.load(), timeout]).finally(() => clearTimeout(timer));
+    return Promise.race([fresh ? source.load({ fresh }) : source.load(), timeout]).finally(() => clearTimeout(timer));
   }
 
   private async normalized(source: RuntimeCatalogSource, answer: HostRuntimeNewThreadCatalog | undefined, checkedAt: number): Promise<HeldRuntimeCatalog> {
@@ -261,14 +306,18 @@ export class RuntimeCatalogs {
       const filled = book ? book.enrich(entry) : withoutApiModelId(entry);
       return entry.apiModelId ? { ...filled, apiModelId: entry.apiModelId } : filled;
     };
-    return { ...rest, kind, models: models.map(shown), ...(model ? { model: shown(model) } : {}), checkedAt };
+    const baseline = this.forSource(source)?.catalog.models ?? [];
+    const offered = modelChanges(models.map(shown), baseline, checkedAt);
+    return { ...rest, kind, models: offered, ...(model ? { model: shown(model) } : {}), checkedAt };
   }
 
   private keep(source: RuntimeCatalogSource, next: HeldRuntimeCatalog, programKey?: string): HeldRuntimeCatalog {
     const previous = this.held.get(source.kind)?.catalog;
+    const askedAt = next.checkedAt ?? this.now();
     // An unchanged answer keeps its `checkedAt`, so a client that holds it is sent nothing.
+    if (previous?.checkedAt !== undefined && next.checkedAt !== undefined && next.checkedAt <= previous.checkedAt) next.checkedAt = previous.checkedAt + 1;
     const catalog = previous && sameCatalog(previous, next) ? previous : next;
-    this.held.set(source.kind, { catalog, askedAt: next.checkedAt ?? this.now(), owner: source.owner, ...(programKey ? { programKey } : {}) });
+    this.held.set(source.kind, { catalog, askedAt, owner: source.owner, ...(programKey ? { programKey } : {}) });
     if (catalog === next) this.options.publish(served(next, source));
     this.persist();
     return catalog;
@@ -325,7 +374,7 @@ function withoutApiModelId(model: HostCatalogModel): UiModel {
 function sameCatalog(left: HeldRuntimeCatalog, right: HeldRuntimeCatalog): boolean {
   const { checkedAt: _left, ...a } = left;
   const { checkedAt: _right, ...b } = right;
-  return JSON.stringify(a) === JSON.stringify(b);
+  return isDeepStrictEqual(a, b);
 }
 
 const STATUSES = new Set<UiRuntimeCatalogStatus>(["not-installed", "sign-in-required", "unavailable"]);
@@ -364,6 +413,10 @@ function decodeModel(value: unknown): HostCatalogModel | undefined {
     ...(count(item.maxOutput) ? { maxOutput: item.maxOutput } : {}),
     ...(typeof item.images === "boolean" ? { images: item.images } : {}),
     ...(typeof item.reasoning === "boolean" ? { reasoning: item.reasoning } : {}),
+    ...(modelDate(item.releasedAt) ? { releasedAt: modelDate(item.releasedAt) } : {}),
+    ...(count(item.availableSince) ? { availableSince: item.availableSince } : {}),
+    ...(text(item.upgrade) ? { upgrade: item.upgrade } : {}),
+    ...(item.deprecated === true ? { deprecated: true } : {}),
     ...(text(item.apiModelId) ? { apiModelId: item.apiModelId } : {}),
   };
 }

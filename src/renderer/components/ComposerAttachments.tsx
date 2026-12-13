@@ -3,10 +3,13 @@ import { allocateAttachmentId } from "../../workbench/composer-scope-store";
 
 const MAX_IMAGE_EDGE = 2000;
 
-async function fitImage(file: File, dataUrl: string): Promise<Blob> {
+async function fitImage(file: File): Promise<Blob> {
   if (file.type !== "image/png" && file.type !== "image/jpeg") return file;
   if (file.type === "image/png") {
-    // PNG dimensions live in its fixed header; fitting images need no bitmap allocation.
+    // Read only the PNG header. A large screenshot never needs a full
+    // base64 copy of the original alongside its bitmap and scaled bytes.
+    if (file.size < 24) return file;
+    const dataUrl = await readDataUrl(file.slice(0, 24), file.name);
     const start = dataUrl.indexOf(",") + 1;
     const header = Uint8Array.from(atob(dataUrl.slice(start, start + 32)), (byte) => byte.charCodeAt(0));
     if (header.length < 24) return file;
@@ -49,10 +52,9 @@ function readDataUrl(file: Blob, name: string): Promise<string> {
   });
 }
 
-export async function readImage(file: File): Promise<PendingAttachment> {
-  const originalUrl = await readDataUrl(file, file.name);
-  const fitted = await fitImage(file, originalUrl);
-  const previewUrl = fitted === file ? originalUrl : await readDataUrl(fitted, file.name);
+export async function readImage(file: File, resize = true): Promise<PendingAttachment> {
+  const fitted = resize ? await fitImage(file) : file;
+  const previewUrl = await readDataUrl(fitted, file.name);
   return {
     id: allocateAttachmentId(),
     kind: "image",

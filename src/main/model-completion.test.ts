@@ -65,6 +65,14 @@ describe("completeText", () => {
       getProvider: () => ({ name: "Anthropic" }),
     });
 
+    it("blocks Antigravity OAuth before an automatic job can refresh or spend it", async () => {
+      const models = withLogin(async () => ({}));
+      const agy = { provider: "google-antigravity", id: "gemini" } as never;
+      await expect(completeText(models as never, agy, { system: "", prompt: "title" }, attribution)).rejects.toThrow("Runtimes → Antigravity");
+      expect(models.getAuth).not.toHaveBeenCalled();
+      expect(models.completeSimple).not.toHaveBeenCalled();
+    });
+
     it("asks to sign in again when the refresh token expired, without sending the request", async () => {
       const models = withLogin(async () => {
         throw modelsError("oauth", 'OAuth refresh failed for p: Anthropic token refresh request failed. body={"error": "invalid_grant", "error_description": "Refresh token expired"}; stack=Error: HTTP request failed\n    at postJson');

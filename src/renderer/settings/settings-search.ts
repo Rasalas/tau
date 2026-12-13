@@ -40,6 +40,7 @@ const CORE_PAGES: ReadonlyArray<{ page: string; label: string; keywords: readonl
       ["Transcript detail", ["focused", "detailed", "everything", "tool output", "show thinking"]],
       ["Show costs", ["cost", "money", "spend", "price"]],
       ["Composer editing mode", ["vim", "readline", "emacs", "modal"]],
+      ["Resize large images", ["attachments", "screenshots", "original size", "png", "jpeg"]],
       ["Fold the composer while scrolling", ["fold", "composer", "scroll"]],
       ["Send with", ["send", "enter", "submit", "shortcut"]],
       ["Reload files when they change", ["watch", "hot reload", "extensions", "packages", "themes", "config", "advanced"]],

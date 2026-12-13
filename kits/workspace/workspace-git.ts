@@ -14,6 +14,7 @@ import type {
   WorkspaceInfo,
 } from "tau/host-extension";
 import { runGitCommand as git, type GitRunner } from "./git-command.js";
+import { requireIdleCheckout } from "./checkout-state.js";
 import { assertWorkspacePath } from "./workspace-paths.js";
 import {
   describe,
@@ -249,7 +250,7 @@ export async function getFileDiff(cwd: string, path: string, options: DiffLoadOp
     let streamed = await streamFilePatch(cwd, diffArgs, options);
     if (!streamed.patch.trim()) {
       const whitespaceOnly = options.ignoreWhitespace === true
-        && (Boolean(branchBase) || await git(cwd, ["ls-files", "--error-unmatch", "--", path]).then(() => true, () => false));
+        && (Boolean(branchBase) || await git(cwd, ["--literal-pathspecs", "ls-files", "--error-unmatch", "--", path]).then(() => true, () => false));
       if (whitespaceOnly) return empty("Only whitespace changed.");
       if (branchBase) return empty("No textual changes.");
       // Untracked files have no HEAD side; diff them against an empty tree.
@@ -317,12 +318,12 @@ export async function getBranchChanges(
 
 export async function stageFile(cwd: string, path: string, runGit: GitRunner = git): Promise<void> {
   await assertWorkspacePath(cwd, path);
-  await runGit(cwd, ["add", "--", path]);
+  await runGit(cwd, ["--literal-pathspecs", "add", "--", path]);
 }
 
 export async function unstageFile(cwd: string, path: string, runGit: GitRunner = git): Promise<void> {
   await assertWorkspacePath(cwd, path);
-  await runGit(cwd, ["restore", "--staged", "--", path]);
+  await runGit(cwd, ["--literal-pathspecs", "restore", "--staged", "--", path]);
 }
 
 export async function stageAll(cwd: string, runGit: GitRunner = git): Promise<void> {
@@ -331,11 +332,11 @@ export async function stageAll(cwd: string, runGit: GitRunner = git): Promise<vo
 
 export async function revertFile(cwd: string, path: string, runGit: GitRunner = git): Promise<void> {
   await assertWorkspacePath(cwd, path);
-  const tracked = await runGit(cwd, ["ls-files", "--error-unmatch", "--", path]).then(() => true).catch(() => false);
+  const tracked = await runGit(cwd, ["--literal-pathspecs", "ls-files", "-z", "--", path]);
   if (tracked) {
-    await runGit(cwd, ["restore", "--source=HEAD", "--staged", "--worktree", "--", path]);
+    await runGit(cwd, ["--literal-pathspecs", "restore", "--source=HEAD", "--staged", "--worktree", "--", path]);
   } else {
-    await runGit(cwd, ["clean", "-fd", "--", path]);
+    await runGit(cwd, ["--literal-pathspecs", "clean", "-fd", "--", path]);
   }
 }
 
@@ -347,7 +348,9 @@ export async function commit(
 ): Promise<CommitResult> {
   const subject = message.trim();
   if (!subject) throw new Error("A commit message is required.");
-  const staged = (await git(cwd, ["diff", "--cached", "--name-only"])).trim();
+  await requireIdleCheckout(cwd, git);
+  if (await git(cwd, ["ls-files", "-u", "-z"])) throw new Error("Resolve the unmerged files before committing.");
+  const staged = await git(cwd, ["diff", "--cached", "--name-only", "-z"]);
   if (!staged) await git(cwd, ["add", "-A"]);
   await git(cwd, ["commit", "-m", subject]);
   const committed = (await git(cwd, ["rev-parse", "--short", "HEAD"])).trim();

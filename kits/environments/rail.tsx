@@ -359,7 +359,7 @@ export function createShownMachine(environments: PlatformEnvironments) {
           onClick={() => setOpen((value) => !value)}
         >
           <MachineIcon environment={machine} size={13} />
-          <span>{machine.name}</span>
+          <span dir="auto">{machine.name}</span>
           {machine.readOnly ? <em className="machine-badge">Read only</em> : null}
         </button>
         {open ? (

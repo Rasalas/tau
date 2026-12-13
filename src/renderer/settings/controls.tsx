@@ -264,7 +264,8 @@ export function numberProblem(text: string, { min, max, integer = false, clearab
  * of `onCommit` it is a field of a form: it shows `value`, reports each
  * keystroke, and Return submits the form it is in.
  */
-export function TextField({ id, label, value, placeholder, width = "lg", mono = false, secret = false, rows = 1, disabled, autoFocus, suggestions, error, inputRef, validate, onCommit, onChange }: {
+export function TextField({ id, label, dir, value, placeholder, width = "lg", mono = false, secret = false, rows = 1, disabled, autoFocus, suggestions, error, inputRef, validate, onCommit, onChange }: {
+  dir?: "auto" | "ltr" | "rtl";
   label: string;
   value: string;
   placeholder?: string;
@@ -300,6 +301,7 @@ export function TextField({ id, label, value, placeholder, width = "lg", mono = 
   const controlled = onChange !== undefined;
   const shown = error ?? (controlled ? undefined : field.error);
   const shared = {
+    dir,
     id,
     "aria-label": label,
     "aria-invalid": shown ? true : undefined,

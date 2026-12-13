@@ -226,10 +226,11 @@ export function createClaudeCodeHostExtension(options: ClaudeCodeHostExtensionOp
         return version;
       };
       /** How the instance's CLI is installed and what updates it; the maintenance and the version share one read. */
-      const maintenanceOf = async (id: string, path: string): Promise<RuntimeToolMaintenance> => {
+      const maintenanceOf = async (id: string, path: string, request?: { checkedSince: number }): Promise<RuntimeToolMaintenance> => {
         const installed = await installedVersion(path);
         const added = Object.fromEntries(Object.entries(settings.environment(id, {})).filter((entry): entry is [string, string] => typeof entry[1] === "string"));
         return cliMaintenance({
+          ...request,
           tool: "claude",
           path,
           ...(installed ? { installed } : {}),
@@ -354,17 +355,17 @@ export function createClaudeCodeHostExtension(options: ClaudeCodeHostExtensionOp
           },
           composerCommands: offered,
           version: () => versionOf(id),
-          maintenance: async () => {
+          maintenance: async (request) => {
             const path = services.findCommand(claudeCommand(id));
-            return path ? maintenanceOf(id, path) : undefined;
+            return path ? maintenanceOf(id, path, request) : undefined;
           },
           programKey: () => executableFingerprint(services.findCommand(claudeCommand(id))),
           // The plan's models; the probe is cached a few minutes and the host keeps the answer.
-          newThreadCatalog: async () => {
+          newThreadCatalog: async (request) => {
             const path = services.findCommand(claudeCommand(id));
             if (!path) return { models: [], thinkingLevels: {}, status: "not-installed", note: `The CLI "${claudeCommand(id)}" is not installed.` };
             const key = await executableFingerprint(path);
-            const fresh = catalogKeys.has(id) && catalogKeys.get(id) !== key;
+            const fresh = request?.fresh || (catalogKeys.has(id) && catalogKeys.get(id) !== key);
             catalogKeys.set(id, key);
             // The probe lists models signed out too; the CLI's own login state decides.
             const auth = await authOf(id);

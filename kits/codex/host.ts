@@ -137,6 +137,7 @@ export function codexNewThreadCatalog(models: readonly CodexStoredModel[], confi
     ...(billing ? { billing } : {}),
     ...(model.images !== undefined ? { images: model.images } : {}),
     ...(model.efforts.length > 0 ? { reasoning: true } : {}),
+    ...(model.upgrade ? { upgrade: model.upgrade } : {}),
   });
   return {
     models: models.map(shown),
@@ -581,10 +582,11 @@ export function createCodexHostExtension(options: CodexHostExtensionOptions = {}
       };
 
       /** How this instance's Codex is installed and what updates it; Homebrew's own release for a cask. */
-      const maintenanceOf = async (id: string): Promise<RuntimeToolMaintenance> => {
+      const maintenanceOf = async (id: string, request?: { checkedSince: number }): Promise<RuntimeToolMaintenance> => {
         const { path, version } = await cli(id);
         if (path === managedPath) return { tool: "codex", installed: version, install: { method: "unknown", label: "Managed by Tau", path, realPath: path, note: "Tau pins and verifies this Codex release, and fetches the next one itself when a Tau update pins it." } };
         return cliMaintenance({
+          ...request,
           tool: "codex",
           path,
           ...(version ? { installed: version } : {}),
@@ -691,14 +693,14 @@ export function createCodexHostExtension(options: CodexHostExtensionOptions = {}
           },
           composerCommands: () => [],
           version: () => versionOf(id),
-          maintenance: async () => locate(id) ? maintenanceOf(id) : undefined,
+          maintenance: async (request) => locate(id) ? maintenanceOf(id, request) : undefined,
           programKey: async () => executableFingerprint((await cli(id).catch(() => undefined))?.path),
           // The account's models, starting where config.toml points; the host keeps the answer and asks again now and then.
-          newThreadCatalog: async () => {
+          newThreadCatalog: async (request) => {
             await managedReady;
             if (!managedPath && await plan.read(id) && await usesManaged(id)) return { models: [], thinkingLevels: {}, status: "not-installed", note: fetching ? `Tau is fetching Codex ${MANAGED_CODEX_VERSION}; its progress is in this account’s entry under Settings → Runtimes.` : "Install the Codex version managed by Tau in this account’s entry under Settings → Runtimes." };
             if (!locate(id)) return { models: [], thinkingLevels: {}, status: "not-installed", note: `The Codex CLI "${codexCommand(id)}" is not installed.` };
-            const probe = await runProbe(id);
+            const probe = await runProbe(id, request?.fresh);
             if (!probe.account) return { models: [], thinkingLevels: {}, status: "sign-in-required", note: `${settings.label(id)} is not signed in. Sign in on its entry under Settings → Runtimes.` };
             const models = probe.models.map(storedModel);
             await store.setModels(models, id).catch(() => undefined);

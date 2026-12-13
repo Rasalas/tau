@@ -11,11 +11,13 @@ describe("terminalMenuSections", () => {
 
   it("names the chords the view answers on each platform", () => {
     const hints = (mac: boolean) => terminalMenuSections({ hasSelection: false, canType: true, mac })[1]!.items.map((item) => item.hint);
-    expect(hints(true)).toEqual(["⌘A", "⌘End"]);
-    expect(hints(false)).toEqual(["Ctrl+Shift+A", "Ctrl+Shift+End"]);
+    expect(hints(true)).toEqual(["⌘A", "⌘F", "⌘End"]);
+    expect(hints(false)).toEqual(["Ctrl+Shift+A", "Ctrl+Shift+F", "Ctrl+Shift+End"]);
   });
 
   it("answers only the menu's own ids", () => {
+    expect(terminalMenuChoice("find")).toBe("find");
+    expect(terminalMenuChoice("copy")).toBe("copy");
     expect(terminalMenuChoice("select-all")).toBe("select-all");
     expect(terminalMenuChoice("rm")).toBeUndefined();
     expect(terminalMenuChoice(undefined)).toBeUndefined();

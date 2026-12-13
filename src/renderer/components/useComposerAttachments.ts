@@ -23,6 +23,7 @@ export interface UseComposerAttachmentsOptions {
   scope: ComposerScope;
   attachments: readonly PendingAttachment[];
   supportsImageInput: boolean;
+  resizeImages?: boolean;
   attachmentRef?: RefObject<ComposerAttachmentHandle | null>;
   /** Lets extensions take files first; answers with the ones left for core's images. */
   takeFiles?(files: readonly File[]): readonly File[];
@@ -42,6 +43,7 @@ export function useComposerAttachments({
   scope,
   attachments,
   supportsImageInput,
+  resizeImages = true,
   attachmentRef,
   takeFiles,
 }: UseComposerAttachmentsOptions): UseComposerAttachmentsResult {
@@ -79,7 +81,7 @@ export function useComposerAttachments({
     );
     const validCandidates = policy.accepted.map((candidate) => candidate.item);
     const firstError = policy.rejected[0] ? attachmentPolicyMessage(policy.rejected[0]) : undefined;
-    const results = await Promise.allSettled(validCandidates.map(readImage));
+    const results = await Promise.allSettled(validCandidates.map((file) => readImage(file, resizeImages)));
     const accepted = results.flatMap((result) => result.status === "fulfilled" ? [result.value] : []);
     const rejection = results.find((result): result is PromiseRejectedResult => result.status === "rejected");
     const error = firstError ?? (rejection ? errorMessage(rejection.reason) : undefined);
@@ -87,7 +89,7 @@ export function useComposerAttachments({
     if (accepted.length > 0) {
       scopeStore.addAttachments(scopeRef.scope, accepted, MAX_ATTACHMENTS);
     }
-  }, [scopeStore]);
+  }, [scopeStore, resizeImages]);
 
   const addFiles = useCallback((files: FileList | readonly File[]) => {
     // DataTransfer.files is a live FileList and may be emptied once the drop

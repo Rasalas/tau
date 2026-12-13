@@ -20,6 +20,12 @@ function harness(options: { patch?: Record<string, unknown>; viewer?: string; fa
 }
 
 describe("explicit GitHub maintainer access", () => {
+  it.each(["READ", "TRIAGE", "WRITE", "MAINTAIN", "ADMIN", undefined])("only flags confirmed advisory approvals for %s", (permission) => {
+    const read = data();
+    const result = parseMaintainerAccess({ ...read, repository: { ...read.repository, viewerPermission: permission } });
+    expect(result.approvalAdvisory === true).toBe(permission === "READ" || permission === "TRIAGE");
+  });
+
   it("loads state and permission and sends an explicit false through GraphQL on the named host", async () => {
     const { access, cli } = harness();
     const loaded = await access.read(ref);

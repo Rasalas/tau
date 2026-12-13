@@ -32,6 +32,11 @@ describe("Cursor CLI facts", () => {
     await expect(cursorLatestVersion({ cacheFile, fetch: fetch as never, now: () => clock })).resolves.toBe("2026.10.02-abc1234");
     await expect(cursorLatestVersion({ cacheFile, fetch: fetch as never, now: () => clock })).resolves.toBe("2026.10.02-abc1234");
     expect(fetch).toHaveBeenCalledTimes(1);
+    clock = 1;
+    const options = { cacheFile, fetch: fetch as never, now: () => clock, checkedSince: clock };
+    await cursorLatestVersion(options);
+    await cursorLatestVersion(options);
+    expect(fetch).toHaveBeenCalledTimes(2);
     clock = 2 * 24 * 60 * 60 * 1000;
     const failing = vi.fn(async () => { throw new Error("offline"); });
     await expect(cursorLatestVersion({ cacheFile, fetch: failing as never, now: () => clock })).resolves.toBe("2026.10.02-abc1234");

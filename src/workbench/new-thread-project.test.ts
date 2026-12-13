@@ -16,6 +16,15 @@ describe("lastUsedProject", () => {
     expect(lastUsedProject([project("/a", 1), project("/b", 5)], [thread("/a", 9)])?.path).toBe("/a");
   });
 
+  it("prefers opaque workspace IDs while allowing path matches for older threads and hosts", () => {
+    const a = { ...project("/a", 1), workspaceId: "ws1_a" };
+    const b = project("/b", 5);
+    expect(lastUsedProject([a, b], [{ ...thread("/a", 10), workspaceId: "ws1_remote" }])).toBe(b);
+    expect(lastUsedProject([a, b], [{ ...thread("/old", 10), workspaceId: "ws1_a" }])).toBe(a);
+    expect(lastUsedProject([a, b], [thread("/a", 8), { ...thread("/b", 9), workspaceId: "ws1_b" }])).toBe(b);
+    expect(lastUsedProject([a, b], [thread("/a", 10), thread("/a", 6), thread("/b", 9)])).toBe(a);
+  });
+
   it("ignores a session nobody wrote in", () => {
     expect(lastUsedProject([project("/a", 1), project("/b", 5)], [thread("/a", 9, 0)])?.path).toBe("/b");
   });

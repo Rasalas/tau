@@ -622,3 +622,9 @@ it.each(["interrupt", "optionalform"])("withdraws an open %s request after proce
   await backend.capabilities.restart!.restart();
   await expect(backend.prompt({ text: "Continue", delivery: "prompt" })).resolves.toMatchObject({ assistantText: "hello" });
 });
+
+it("takes the upgrade id, ignoring remote copy and links", () => {
+  const base = { id: "first", model: "first", displayName: "First", isDefault: false, hidden: false, defaultReasoningEffort: "low", supportedReasoningEfforts: [] };
+  expect(storedModel({ ...base, upgrade: "second" }).upgrade).toBe("second");
+  expect(storedModel({ ...base, upgrade: "old", upgradeInfo: { model: "current" } }).upgrade).toBe("current");
+});

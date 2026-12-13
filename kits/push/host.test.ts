@@ -37,7 +37,7 @@ function openSealed(sealed: string, relay: PushRelayRegistration): Record<string
 
 const relayFor = (platform: string, token: string): PushRelayRegistration => ({ handle: fakeRelayHandle(platform, token), keyId: randomBytes(16).toString("base64url"), key: randomBytes(32).toString("base64url") });
 
-async function harness(options: { content?: "title" | "excerpt"; attended?: boolean; muted?: string; answer?: (input: unknown) => Record<string, unknown>; notifications?: boolean; relayAnswer?: (request: FakeRequest) => { status: number; body?: unknown }; keysFile?: unknown } = {}) {
+async function harness(options: { attentionOnly?: boolean; content?: "title" | "excerpt"; attended?: boolean; muted?: string; answer?: (input: unknown) => Record<string, unknown>; notifications?: boolean; relayAnswer?: (request: FakeRequest) => { status: number; body?: unknown }; keysFile?: unknown } = {}) {
   const stateDir = await mkdtemp(join(tmpdir(), "tau-push-"));
   cleanups.push(() => rm(stateDir, { recursive: true, force: true }));
   if (options.keysFile) {
@@ -65,7 +65,7 @@ async function harness(options: { content?: "title" | "excerpt"; attended?: bool
     registerThreadLifecycle: () => () => undefined,
     decorateUiPrompt: (decorator) => { decorators.push(decorator); return () => undefined; },
     clients: { count: () => 0, devices: () => devices, observe: (observer) => { clientObservers.push(observer); return () => undefined; } },
-    settings: (async () => ({ options: {}, values: options.content ? { content: options.content } : {} })) as never,
+    settings: (async () => ({ options: { "attention-only": options.attentionOnly === true }, values: options.content ? { content: options.content } : {} })) as never,
   };
   let now = 1_700_000_000_000;
   const work: Array<Promise<unknown>> = [];
@@ -148,6 +148,21 @@ describe("the push host half", () => {
         android: { priority: "HIGH", collapse_key: "t1", notification: { tag: "t1" } },
       },
     });
+  });
+
+  it("can skip completions on both phones without suppressing a prompt or a failure", async () => {
+    const { observers, decorators, setUp, settle, apple, sends } = await harness({ attentionOnly: true });
+    await setUp();
+    await observers[0]!.runEnded!("t1", "completed");
+    await settle();
+    expect(apple.requests).toHaveLength(0);
+    expect(sends()).toHaveLength(0);
+    decorators[0]!({ id: "p", sessionId: "t1", kind: "confirm", title: "Allow?" });
+    await settle();
+    await observers[0]!.runEnded!("t2", "failed");
+    await settle();
+    expect(apple.requests.map((request) => JSON.parse(request.body).kind)).toEqual(["approval", "failed"]);
+    expect(sends().map((request) => JSON.parse(request.body).message.data.kind)).toEqual(["approval", "failed"]);
   });
 
   it("sends an Android activity card as data only, so the system draws no empty notification of its own", async () => {

@@ -8,7 +8,7 @@ export function SubscriptionLoginIndicator({ snapshot }: RegionProps) {
   const [open, setOpen] = useState(false);
   const tooltipId = useId();
   const model = snapshot?.model;
-  if (!warnsAbout(model)) return null;
+  if ((snapshot?.backendKind ?? "pi") !== "pi" || !warnsAbout(model)) return null;
   const warning = subscriptionLoginWarning(model.provider);
   return (
     <span

@@ -1,8 +1,8 @@
 import type { MenuSection } from "tau";
 
-export type TerminalMenuChoice = "copy" | "paste" | "select-all" | "scroll-to-bottom";
+export type TerminalMenuChoice = "find" | "copy" | "paste" | "select-all" | "scroll-to-bottom";
 
-const isChoice = (id: string | undefined): id is TerminalMenuChoice => id === "copy" || id === "paste" || id === "select-all" || id === "scroll-to-bottom";
+const isChoice = (id: string | undefined): id is TerminalMenuChoice => id === "find" || id === "copy" || id === "paste" || id === "select-all" || id === "scroll-to-bottom";
 export const terminalMenuChoice = (id: string | undefined): TerminalMenuChoice | undefined => isChoice(id) ? id : undefined;
 
 /**
@@ -18,6 +18,7 @@ export function terminalMenuSections(state: { hasSelection: boolean; canType: bo
     ] },
     { items: [
       { id: "select-all", label: "Select all", hint: state.mac ? "⌘A" : "Ctrl+Shift+A" },
+      { id: "find", label: "Find in terminal", hint: state.mac ? "⌘F" : "Ctrl+Shift+F" },
       { id: "scroll-to-bottom", label: "Jump to latest", hint: state.mac ? "⌘End" : "Ctrl+Shift+End" },
     ] },
   ];

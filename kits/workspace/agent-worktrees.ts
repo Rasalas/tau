@@ -1,4 +1,5 @@
 import { gitEnvironment } from "tau/host-extension";
+import { abortOwnMerge, checkoutOperation, hasSubmoduleFiles, requireIdleCheckout } from "./checkout-state.js";
 import { parseNumstat as parseGitNumstat } from "./git-output.js";
 import { execFile } from "node:child_process";
 import { createHash, randomUUID } from "node:crypto";
@@ -444,6 +445,7 @@ export async function applyAgentWorktree(options: {
 async function applyAgentWorktreeUnlocked(options: Parameters<typeof applyAgentWorktree>[0]): Promise<AgentApplyResult> {
   const runGit = options.runGit ?? runAgentGit;
   const { parentCwd, worktree } = options;
+  await Promise.all([requireIdleCheckout(parentCwd, runGit), requireIdleCheckout(worktree.path, runGit)]);
   const current = (await runGit(worktree.path, ["symbolic-ref", "--quiet", "HEAD"]).catch(() => "")).trim();
   const head = (await runGit(worktree.path, ["rev-parse", "--verify", "HEAD"])).trim();
   const tip = (await runGit(worktree.path, ["rev-parse", "--verify", `refs/heads/${worktree.branch}`])).trim();
@@ -474,7 +476,7 @@ async function applyAgentWorktreeUnlocked(options: Parameters<typeof applyAgentW
     try {
       await runGit(parentCwd, ["merge", "--no-ff", "--no-edit", worktree.branch]);
     } catch (error) {
-      await runGit(parentCwd, ["merge", "--abort"]).catch(() => "");
+      await abortOwnMerge(parentCwd, tip, runGit);
       throw new Error(`${worktree.branch} does not merge cleanly: ${error instanceof Error ? error.message.split("\n")[0] : String(error)}`, { cause: error });
     }
     return { branch: worktree.branch, strategy: "merge", files: changes.files, added: changes.added, removed: changes.removed, detail: `Merged ${worktree.branch} (${summary}).` };
@@ -527,6 +529,10 @@ async function removeAgentWorktreeUnlocked(options: Parameters<typeof removeAgen
   const runGit = options.runGit ?? runAgentGit;
   const { parentCwd, worktree } = options;
   const exists = await stat(worktree.path).then((entry) => entry.isDirectory()).catch(() => false);
+  if (exists) {
+    await requireIdleCheckout(worktree.path, runGit);
+    if (await hasSubmoduleFiles(worktree.path, runGit)) throw new HostCommandError("This worktree contains submodule files that a snapshot cannot retain. Move them out first.");
+  }
   // A folder already gone has nothing left to retain; it is only pruned.
   if (options.discard && exists) {
     const changes = await readAgentWorktreeChanges(worktree, runGit);
@@ -609,8 +615,6 @@ export interface BranchMergeOutcome {
   detail: string;
 }
 
-const IN_PROGRESS = ["MERGE_HEAD", "CHERRY_PICK_HEAD", "REVERT_HEAD", "REBASE_HEAD"];
-
 async function changedPaths(cwd: string, from: string, to: string, runGit: AgentGitRunner): Promise<Map<string, string>> {
   if (from === to) return new Map();
   const output = await runGit(cwd, ["diff-tree", "-r", "-z", "--no-renames", "--name-status", from, to]);
@@ -649,10 +653,8 @@ export async function mergeBranchIntoCheckout(options: {
 async function mergeBranchIntoCheckoutUnlocked(options: Parameters<typeof mergeBranchIntoCheckout>[0]): Promise<BranchMergeOutcome> {
   const runGit = options.runGit ?? runAgentGit;
   const { cwd, branch } = options;
-  const verify = (ref: string) => runGit(cwd, ["rev-parse", "-q", "--verify", ref]).then((out) => out.trim(), () => "");
-  for (const ref of IN_PROGRESS) {
-    if (await verify(ref)) return { branch, state: "blocked", files: [], detail: "A merge, rebase or cherry-pick is in progress in this checkout; finish it first." };
-  }
+  const operation = await checkoutOperation(cwd, runGit);
+  if (operation) return { branch, state: "blocked", files: [], detail: `A Git ${operation} is in progress. Finish it first.` };
   const unmerged = (await runGit(cwd, ["ls-files", "-u", "-z"])).split("\0").filter(Boolean);
   if (unmerged.length > 0) return { branch, state: "blocked", files: [], detail: "This checkout has unresolved conflicts; resolve them first." };
 
@@ -673,7 +675,7 @@ async function mergeBranchIntoCheckoutUnlocked(options: Parameters<typeof mergeB
     try {
       await runGit(cwd, ["merge", "--no-ff", "--no-edit", "-m", message, tip]);
     } catch (error) {
-      await runGit(cwd, ["merge", "--abort"]).catch(() => "");
+      await abortOwnMerge(cwd, tip, runGit);
       throw new Error(`${branch} did not merge: ${gitFailure(error).message.split("\n")[0]}`, { cause: error });
     }
     const commit = (await runGit(cwd, ["rev-parse", "HEAD"])).trim();

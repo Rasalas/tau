@@ -30,7 +30,9 @@ describe("composer image bytes", () => {
       expect(this.height).toBe(targetHeight);
       callback(new Blob([encoded], { type }));
     });
-    const attachment = await readImage(new File([png(width, height)], "shot", { type: mimeType }));
+    const read = vi.spyOn(FileReader.prototype, "readAsDataURL");
+    const attachment = await readImage(new File([png(width, height), "pixel payload"], "shot", { type: mimeType }));
+    expect(read.mock.calls.map(([blob]) => blob.size)).toEqual(mimeType === "image/png" ? [24, encoded.length] : [encoded.length]);
     expect(drawImage).toHaveBeenCalledWith(bitmap, 0, 0, targetWidth, targetHeight);
     expect(encode).toHaveBeenCalledWith(expect.any(Function), mimeType);
     expect(attachment.data).toBe(btoa(String.fromCharCode(...encoded)));
@@ -50,6 +52,15 @@ describe("composer image bytes", () => {
     expect(attachment.size).toBe(bytes.length);
     expect(attachment.mimeType).toBe(mimeType);
     expect(encode).not.toHaveBeenCalled();
+  });
+
+  it.each(["image/png", "image/jpeg"])("keeps original %s bytes without decoding when resizing is off", async (type) => {
+    const decode = vi.fn();
+    vi.stubGlobal("createImageBitmap", decode);
+    const bytes = png(5000, 3000);
+    const image = await readImage(new File([bytes], "shot", { type }), false);
+    expect(image.data).toBe(btoa(String.fromCharCode(...bytes)));
+    expect(decode).not.toHaveBeenCalled();
   });
 
   it.each(["image/gif", "image/webp"])("leaves large %s images unchanged", async (mimeType) => {

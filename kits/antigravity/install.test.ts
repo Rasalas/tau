@@ -1,11 +1,11 @@
 import { createHash } from "node:crypto";
-import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { installAntigravity, managedDirectory, resolveAntigravity } from "./install.js";
 import type { ReleaseAsset } from "./release.js";
-import { buildZip } from "./zip-fixture.js";
+import { create } from "tar";
 
 const directories: string[] = [];
 afterEach(async () => { await Promise.all(directories.splice(0).map((directory) => rm(directory, { recursive: true, force: true }))); });
@@ -17,17 +17,22 @@ async function scratch(): Promise<string> {
 }
 
 const server = Buffer.from("#!/bin/sh\necho server\n");
-const harness = Buffer.from("#!/bin/sh\necho harness\n");
+async function pack(...names: string[]) {
+  const cwd = await scratch();
+  const file = join(cwd, "test.tar.gz");
+  for (const name of names) await writeFile(join(cwd, name), server);
+  await create({ cwd, file, gzip: true }, names);
+  return readFile(file);
+}
 
 function release(archive: Buffer, overrides: Partial<ReleaseAsset> = {}): ReleaseAsset {
   return {
     key: "darwin-arm64",
-    version: "agy_acp_server_test",
-    url: "https://dl.example.invalid/agy.zip",
+    version: "1.5.29",
+    url: "https://dl.example.invalid/agy.tar.gz",
     sha256: createHash("sha256").update(archive).digest("hex"),
     archiveBytes: archive.length,
-    executable: { name: "agy_acp_server.par", bytes: server.length },
-    harness: { name: "localharness_external", bytes: harness.length },
+    executable: { name: "antigravity", bytes: server.length },
     ...overrides,
   };
 }
@@ -39,13 +44,13 @@ function fetchServing(archive: Buffer): typeof fetch {
 describe("Antigravity installation", () => {
   it("downloads, verifies, extracts and activates the pinned release, then resolves it as managed", async () => {
     const stateDir = await scratch();
-    const archive = buildZip([{ name: "agy_acp_server.par", data: server }, { name: "localharness_external", data: harness, method: 0 }]);
+    const archive = await pack("antigravity");
     const asset = release(archive);
     const phases: string[] = [];
     const validate = vi.fn(async () => undefined);
     const installed = await installAntigravity({ stateDir, platform: "darwin", arch: "arm64", asset, fetch: fetchServing(archive), onProgress: (event) => phases.push(event.phase), validate });
     expect(installed.source).toBe("managed");
-    expect(installed.version).toBe("agy_acp_server_test");
+    expect(installed.version).toBe("1.5.29");
     expect(validate).toHaveBeenCalledTimes(1);
     expect(phases).toEqual(["downloading", "extracting", "verifying", "installed"]);
     const managed = managedDirectory(stateDir, "darwin", "arm64");
@@ -61,28 +66,39 @@ describe("Antigravity installation", () => {
 
   it("rejects a download whose hash or size differs, and an archive with the wrong members", async () => {
     const stateDir = await scratch();
-    const archive = buildZip([{ name: "agy_acp_server.par", data: server }, { name: "localharness_external", data: harness }]);
+    const archive = await pack("antigravity");
     await expect(installAntigravity({ stateDir, platform: "darwin", arch: "arm64", asset: release(archive, { sha256: "0".repeat(64) }), fetch: fetchServing(archive) }))
       .rejects.toThrow(/size or SHA-256/u);
-    const extra = buildZip([{ name: "agy_acp_server.par", data: server }, { name: "localharness_external", data: harness }, { name: "extra", data: Buffer.from("x") }]);
+    const extra = await pack("antigravity", "extra");
     await expect(installAntigravity({ stateDir, platform: "darwin", arch: "arm64", asset: release(extra), fetch: fetchServing(extra) }))
-      .rejects.toThrow(/3 members/u);
-    const renamed = buildZip([{ name: "agy_acp_server.par", data: server }, { name: "other", data: harness }]);
+      .rejects.toThrow(/unexpected, unsafe/u);
+    const renamed = await pack("other");
     await expect(installAntigravity({ stateDir, platform: "darwin", arch: "arm64", asset: release(renamed), fetch: fetchServing(renamed) }))
       .rejects.toThrow(/unexpected, unsafe/u);
     await expect(resolveAntigravity({ stateDir, platform: "darwin", arch: "arm64", findCommand: () => undefined })).rejects.toThrow(/not installed/u);
   });
 
-  it("takes an override or a PATH copy only with the harness beside it", async () => {
-    const directory = await scratch();
-    const executable = join(directory, "agy_acp_server.par");
-    await writeFile(executable, server, { mode: 0o755 });
-    await expect(resolveAntigravity({ override: executable, stateDir: directory, platform: "darwin", arch: "arm64", findCommand: () => undefined })).rejects.toThrow(/localharness_external beside it/u);
-    await writeFile(join(directory, "localharness_external"), harness, { mode: 0o755 });
-    await chmod(join(directory, "localharness_external"), 0o755);
-    expect(await resolveAntigravity({ override: executable, stateDir: directory, platform: "darwin", arch: "arm64", findCommand: () => undefined })).toMatchObject({ source: "override", harnessPath: join(directory, "localharness_external") });
-    expect(await resolveAntigravity({ override: "agy_acp_server.par", stateDir: directory, platform: "darwin", arch: "arm64", findCommand: (name) => name === "agy_acp_server.par" ? executable : undefined })).toMatchObject({ source: "override" });
-    await mkdir(join(directory, "state"));
-    expect(await resolveAntigravity({ stateDir: join(directory, "state"), platform: "darwin", arch: "arm64", findCommand: (name) => name === "agy_acp_server.par" ? executable : undefined })).toMatchObject({ source: "path" });
+  it("verifies the raw Windows binary and adds no shell wrapper", async () => {
+    const stateDir = await scratch();
+    const asset = release(server, { executable: { name: "agy.exe", bytes: server.length } });
+    const installed = await installAntigravity({ stateDir, platform: "win32", arch: "arm64", asset, fetch: fetchServing(server) });
+    expect(await readFile(installed.executablePath)).toEqual(server);
+  });
+
+  it("shares version checks, prefers compatible PATH installs and never falls back from an explicit override", async () => {
+    const stateDir = await scratch();
+    const executable = join(stateDir, "agy");
+    const archive = await pack("antigravity");
+    const options = { stateDir, platform: "darwin", arch: "arm64", findCommand: (name: string) => name === "agy" ? executable : undefined };
+    await writeFile(executable, "#!/bin/sh\necho 1.4.9\n", { mode: 0o755 });
+    await expect(resolveAntigravity(options)).rejects.toThrow("1.5.22");
+    await installAntigravity({ ...options, asset: release(archive), fetch: fetchServing(archive) });
+    expect((await resolveAntigravity(options)).source).toBe("managed");
+    await expect(resolveAntigravity({ ...options, override: "agy" })).rejects.toThrow("1.4.9");
+    await writeFile(executable, '#!/bin/sh\n[ "$1" = "--version" ] || exit 1\necho probe >> count\necho 1.5.22\n');
+    const probes = await Promise.all(Array.from({ length: 10 }, () => resolveAntigravity(options)));
+    expect(probes.every((entry) => entry.source === "path")).toBe(true);
+    expect(await readFile(join(stateDir, "count"), "utf8")).toBe("probe\n");
+    expect(await resolveAntigravity({ ...options, override: executable })).toMatchObject({ source: "override", version: "1.5.22" });
   });
 });

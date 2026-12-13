@@ -6,7 +6,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { packageBuilds } from "./package-builds.js";
 import { afterEach, describe, expect, it } from "vitest";
-import { bundleDesktopExtension, desktopExtensionLabel, listDesktopExtensionEntries, loadDesktopExtensions, isGeneratedOrVendored } from "./desktop-extensions.js";
+import { bundleDesktopExtension, bundleKitDesktopExtension, desktopExtensionLabel, listDesktopExtensionEntries, loadDesktopExtensions, isGeneratedOrVendored } from "./desktop-extensions.js";
 import { desktopBundleIdentity } from "../shared/trusted-desktop-bundles.js";
 
 const dirs: string[] = [];
@@ -18,7 +18,7 @@ async function scratch(): Promise<string> {
 afterEach(async () => { await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true }))); });
 
 describe("desktop extension bundling", () => {
-  it("keeps a vendored terminal module's identity across installation locations", async () => {
+  it.each([bundleDesktopExtension, bundleKitDesktopExtension])("%s keeps a vendored terminal module's identity across installation locations", async (bundle) => {
     const root = await scratch();
     const identities: string[] = [];
     for (const location of ["checkout", "installed/app.asar"]) {
@@ -32,7 +32,7 @@ describe("desktop extension bundling", () => {
       }
       const entry = join(kit, "desktop.ts");
       await writeFile(entry, 'export default { activate: async () => (await import("@xterm/xterm")).Terminal };');
-      identities.push(desktopBundleIdentity({ code: await bundleDesktopExtension(entry, { sharedExports: {} }) }));
+      identities.push(desktopBundleIdentity({ code: await bundle(entry, { sharedExports: {} }) }));
     }
     expect(identities[0]).toBe(identities[1]);
   });
@@ -115,7 +115,7 @@ describe("desktop extension bundling", () => {
     expect(code.length).toBeLessThan(20_000);
   });
 
-  it("keeps exported function names, shared calls, and original sources when simplifying syntax", async () => {
+  it.each([bundleDesktopExtension, bundleKitDesktopExtension])("%s keeps exported function names, shared calls, and original sources when simplifying syntax", async (bundle) => {
     const dir = await scratch();
     const source = `
       import { describe } from "fixture";
@@ -126,7 +126,7 @@ describe("desktop extension bundling", () => {
       export function extensionFailure() { throw new Error("extension failed"); }
     `;
     await writeFile(join(dir, "names.ts"), source);
-    const code = await bundleDesktopExtension(join(dir, "names.ts"), { sharedExports: { fixture: ["describe"] } });
+    const code = await bundle(join(dir, "names.ts"), { sharedExports: { fixture: ["describe"] } });
     const map = JSON.parse(Buffer.from(/base64,([A-Za-z0-9+/=]+)/u.exec(code)![1], "base64").toString("utf8")) as { sources: string[]; sourcesContent: (string | null)[] };
     expect(map.sourcesContent[map.sources.findIndex((file) => file.endsWith("names.ts"))]).toBe(source);
     const output = join(dir, "names.mjs");

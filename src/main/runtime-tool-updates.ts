@@ -29,8 +29,9 @@ export interface RuntimeToolUpdatesOptions {
   recheck(kind: ThreadBackendKind): Promise<void>;
   /** What clients hear of the backends changed (`RuntimeToolVersion.updates`). */
   changed(): void;
-  /** The Refresh button: every runtime's version and catalog asked again. */
-  refresh?(): Promise<void>;
+  /** Models can load immediately. Version hints should use the refreshed package data. */
+  refresh?(toolsReady: Promise<void>): Promise<void>;
+  modelCatalog?(): UiRuntimeToolsState["modelCatalog"];
   /** Whether `start` checks on a schedule; a test host only answers clients. */
   automatic?: boolean;
   /** Settings and log; memory only without one. */
@@ -123,6 +124,7 @@ export class RuntimeToolUpdates {
   private disposed = false;
   private writing: Promise<void> = Promise.resolve();
   private collecting?: Promise<void>;
+  private refreshing?: Promise<UiRuntimeToolsState>;
 
   constructor(private readonly options: RuntimeToolUpdatesOptions) {}
 
@@ -165,9 +167,7 @@ export class RuntimeToolUpdates {
     const kind = typeof input.kind === "string" && input.kind ? input.kind : undefined;
     switch (action) {
       case "state": return this.state();
-      case "refresh":
-        await this.options.refresh?.();
-        return this.state();
+      case "refresh": return this.refreshing ??= this.refresh().finally(() => { this.refreshing = undefined; });
       case "automatic":
         if (typeof input.on !== "boolean") throw new Error("runtime-tools automatic: on must be true or false.");
         return this.setAutomatic(input.on);
@@ -183,6 +183,15 @@ export class RuntimeToolUpdates {
   async state(): Promise<UiRuntimeToolsState> {
     await this.load();
     await this.collect();
+    return this.view();
+  }
+
+  /** All windows and phones that press Refresh during a check share the result. */
+  private async refresh(): Promise<UiRuntimeToolsState> {
+    const checkedSince = this.now();
+    await this.load();
+    const tools = this.collect(false, checkedSince);
+    await Promise.all([tools, this.options.refresh?.(tools)]);
     return this.view();
   }
 
@@ -214,13 +223,14 @@ export class RuntimeToolUpdates {
   }
 
   /** Every backend's program now, grouped by the file it runs. */
-  private async collect(inUseOnly = false): Promise<void> {
+  private async collect(inUseOnly = false, checkedSince?: number): Promise<void> {
     const found = new Map<string, Tool>();
     for (const provider of this.options.backends()) {
       if (!provider.maintenance) continue;
       // A scheduled check does not ask a program nobody uses; it keeps what it knew of it.
       if (inUseOnly && this.options.inUse?.(provider.kind) === false) continue;
-      const maintenance = await bounded(provider.maintenance(), ASK_TIMEOUT_MS).catch((error: unknown) => {
+      const request = checkedSince === undefined ? undefined : { checkedSince };
+      const maintenance = await bounded(provider.maintenance(request), ASK_TIMEOUT_MS).catch((error: unknown) => {
         this.options.log("runtime-tools.maintenance.failed", `${provider.kind}: ${error instanceof Error ? error.message : String(error)}`);
         return undefined;
       });
@@ -249,7 +259,7 @@ export class RuntimeToolUpdates {
   private async check(): Promise<void> {
     await this.load();
     if (this.blocked() || this.disposed) return;
-    await this.collect(true);
+    await this.collect(true, this.now() - (this.options.checkEveryMs ?? CHECK_EVERY_MS));
     if (this.saved.automatic !== true) return;
     for (const tool of this.tools.values()) {
       const { installed, latest, update } = tool.maintenance;
@@ -377,6 +387,7 @@ export class RuntimeToolUpdates {
 
   private view(): UiRuntimeToolsState {
     const blocked = this.blocked();
+    const modelCatalog = this.options.modelCatalog?.();
     const tools = [...this.tools.values()].map((tool): UiRuntimeTool => {
       const { maintenance } = tool;
       const state = this.active?.key === tool.key
@@ -397,6 +408,7 @@ export class RuntimeToolUpdates {
       };
     });
     return {
+      ...(modelCatalog ? { modelCatalog } : {}),
       ...(this.saved.automatic !== undefined ? { automatic: this.saved.automatic } : {}),
       ...(blocked ? { blocked } : {}),
       tools,

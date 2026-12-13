@@ -7,7 +7,8 @@ import { checksRollup, checksSummary, commentChip } from "./pull-request-logic.j
 import { CommentCard, MarkdownEditor, RollupIcon } from "./pull-request-parts.js";
 import { ChecksPipeline } from "./pipeline-view.js";
 import type { PullRequestClient } from "./pull-request-client.js";
-import { ChipPicker } from "./pull-request-review.js";
+import { APPROVAL_NOTE, ChipPicker } from "./pull-request-review.js";
+import { REVIEW_LABELS } from "./pull-request-list-filters.js";
 import { githubHtml } from "./github-html.js";
 import { applyCommentFilter, isFinished, type CommentFilter } from "./comment-filter.js";
 import { CommentFilterMenu, hiddenByFilter } from "./comment-filter-menu.js";
@@ -107,6 +108,10 @@ export function PullRequestSummary({ detail, checks, threads, threadsError, acti
   return (
     <div className="pr-summary">
       <dl className="pr-meta-grid">
+        {detail.reviewDecision ? <>
+          <dt>Review status</dt>
+          <dd><span className={`pr-row-review ${detail.reviewDecision}`}>{REVIEW_LABELS[detail.reviewDecision]}</span></dd>
+        </> : null}
         <dt>Reviewers</dt>
         <dd>
           {detail.reviewers.length === 0 ? <span className="pr-none">None</span> : detail.reviewers.map((reviewer) => (
@@ -116,6 +121,8 @@ export function PullRequestSummary({ detail, checks, threads, threadsError, acti
               {reviewer.verdict === "pending" && onReviewers ? <button className="pr-chip-remove" aria-label={`Remove ${reviewer.login} from the reviewers`} title="Remove the review request" onClick={() => remove(() => onReviewers({ remove: [reviewer.login] }))}><X size={9} /></button> : null}
             </span>
           ))}
+          {detail.approvalAdvisory && detail.reviewers.some((reviewer) => reviewer.verdict === "approved" && !reviewer.team && reviewer.login.toLowerCase() === detail.viewer?.toLowerCase())
+            ? <span className="pr-none">{APPROVAL_NOTE}</span> : null}
           {onReviewers ? <ChipPicker label="Request a review" taken={detail.reviewers.map((reviewer) => reviewer.login)} allowTyped load={async () => (await candidates()).reviewers.filter((login) => login !== detail.author?.login)} onAdd={(login) => onReviewers({ add: [login] })} /> : null}
         </dd>
         {onLabels || detail.labels.length > 0 ? <><dt>Labels</dt>

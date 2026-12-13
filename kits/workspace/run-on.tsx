@@ -169,7 +169,7 @@ function MachinePill({ source, snapshot, actions, iconOnly }: RegionProps & { so
       {...(machine.tooltip ? tooltipProps(machine.tooltip) : {})}
       onClick={() => setOpen((value) => !value)}
     >
-      {machine.icon}{iconOnly ? null : <><span>{machine.moving ? "Moving…" : machine.name}</span><ChevronDown size={12} /></>}
+      {machine.icon}{iconOnly ? null : <><span dir="auto">{machine.moving ? "Moving…" : machine.name}</span><ChevronDown size={12} /></>}
     </button>
     {open ? <Popover anchor={anchor} label="Run on" className="run-on-popover" onClose={() => setOpen(false)}>
       <div className="run-on-heading">Run on</div>
