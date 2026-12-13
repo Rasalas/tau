@@ -54,7 +54,6 @@ import { HostStart } from "./host-start.js";
 import { createHostShutdown } from "./host-shutdown.js";
 import { ClientCalls } from "./client-calls.js";
 import { selectDefaultBackend } from "./runtime-adapters.js";
-import { primeOpenCodeCatalog } from "./pi-model-runtime.js";
 import { ProjectHistory } from "./project-history.js";
 import { requestedHostWorkspace, resolveStartupWorkspace } from "./startup-workspace.js";
 import { IdleHeapCompactor } from "./host-idle-compaction.js";
@@ -262,7 +261,6 @@ async function main(): Promise<void> {
   // Threads external MCP clients started keep their execution ceilings from the host's first turn on (ADR 0046).
   const externalThreads = await ExternalMcpThreads.open({ path: join(userData, "external-mcp-threads.json"), logger: hostLog });
   const started = new HostStart(() => {
-    primeOpenCodeCatalog();
     const host = new PiHost(startupWorkspace, publish, projectHistory, safeMode, false, {
       defaultBackendKind: selectDefaultBackend(undefined, { safeMode }),
       hostExtensions: safeMode ? [] : shippedHostExtensions(kitOptions, (label, detail) => hostLog.warn(label, detail)),

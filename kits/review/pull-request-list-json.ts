@@ -1,5 +1,5 @@
-import type { PullRequestChecksState, PullRequestLabel, PullRequestListEntry, PullRequestRef, PullRequestReviewDecision } from "./protocol.js";
-import { githubCheckStatus, parseGitHubChecks, parseRequestUrl } from "./pull-request-json.js";
+import type { PullRequestChecksState, PullRequestLabel, PullRequestListEntry, PullRequestRef } from "./protocol.js";
+import { githubCheckStatus, githubReviewDecision, parseGitHubChecks, parseRequestUrl } from "./pull-request-json.js";
 
 type Json = Record<string, unknown>;
 
@@ -27,12 +27,6 @@ function actor(value: unknown): PullRequestListEntry["author"] {
   return { login, ...(name && name !== login ? { name } : {}), ...(bot ? { bot } : {}) };
 }
 
-const DECISIONS: Record<string, PullRequestReviewDecision> = {
-  APPROVED: "approved",
-  CHANGES_REQUESTED: "changes-requested",
-  REVIEW_REQUIRED: "review-required",
-};
-
 /** The rollup's rows folded into one state, the worst news winning; skipped and neutral runs pass. */
 export function rollupState(rollup: unknown): PullRequestChecksState | undefined {
   const rows = list(rollup);
@@ -58,7 +52,7 @@ export function parseGitHubList(output: string, viewer: string | undefined): Pul
     if (!ref) return [];
     const author = actor(raw.author);
     const mergeable = text(raw.mergeable)?.toUpperCase();
-    const decision = DECISIONS[text(raw.reviewDecision)?.toUpperCase() ?? ""];
+    const decision = githubReviewDecision(raw.reviewDecision);
     const checks = rollupState(raw.statusCheckRollup);
     const checkRuns = parseGitHubChecks(raw.statusCheckRollup);
     const requested = list(raw.reviewRequests).some((request) => text(request.login)?.toLowerCase() === me);

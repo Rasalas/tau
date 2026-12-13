@@ -1,3 +1,4 @@
+import { modelCatalogNote } from "../runtime-update";
 import { useCallback, useEffect, useState } from "react";
 import { RefreshCw } from "lucide-react";
 import type { UiRuntimeTool, UiRuntimeToolLogEntry, UiRuntimeToolsState } from "../../shared/contracts";
@@ -112,6 +113,11 @@ export function RuntimeToolsSection({ onNotify }: { onNotify(message: string, le
         disabledReason={cannot}
         control={<Switch label="Keep agent tools up to date" checked={state.automatic === true} disabled={cannot !== undefined || working === "automatic"} onChange={(on) => change("automatic", "automatic", { on })} />}
       />
+      {state.modelCatalog ? <SettingRow
+        title="Model catalog"
+        description={<span role="status">{modelCatalogNote(state.modelCatalog)}</span>}
+        control={state.modelCatalog.state === "offline" ? "Offline" : "Every 6 hours"}
+      /> : null}
       {state.tools.map((tool) => {
         const kind = tool.kinds[0]!;
         const busy = working === `update:${kind}` || tool.state === "updating" || tool.state === "switching";

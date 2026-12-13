@@ -10,6 +10,7 @@ import type {
   PullRequestLabel,
   PullRequestRef,
   PullRequestReviewer,
+  PullRequestReviewDecision,
   PullRequestThread,
   PullRequestVerdict,
   PullRequestViewedState,
@@ -161,6 +162,15 @@ export function parseGitHubChecks(rollup: unknown): PullRequestCheck[] {
   return checks.map((check) => (names.get(check.name) ?? 0) > 1 && check.workflow ? { ...check, name: `${check.workflow} / ${check.name}` } : check);
 }
 
+export function githubReviewDecision(value: unknown): PullRequestReviewDecision | undefined {
+  switch (text(value)?.toUpperCase()) {
+    case "APPROVED": return "approved";
+    case "CHANGES_REQUESTED": return "changes-requested";
+    case "REVIEW_REQUIRED": return "review-required";
+    default: return undefined;
+  }
+}
+
 function githubState(raw: Json): PullRequestDetail["state"] {
   const state = text(raw.state)?.toUpperCase();
   if (state === "MERGED" || text(raw.mergedAt)) return "merged";
@@ -247,6 +257,7 @@ export function parseGitHubDetail(ref: PullRequestRef, output: string): PullRequ
       ? { headRepository: `${text(record(raw.headRepositoryOwner).login)}/${text(record(raw.headRepository).name)}` } : {}),
   };
   const autoMerge = githubAutoMerge(raw.autoMergeRequest);
+  const decision = githubReviewDecision(raw.reviewDecision);
   return {
     ref,
     ...optional,
@@ -259,6 +270,7 @@ export function parseGitHubDetail(ref: PullRequestRef, output: string): PullRequ
     additions: count(raw.additions),
     deletions: count(raw.deletions),
     changedFiles: count(raw.changedFiles),
+    ...(decision ? { reviewDecision: decision } : {}),
     reviewers: githubReviewers(raw),
     labels: githubLabels(raw.labels),
     checks: parseGitHubChecks(raw.statusCheckRollup),

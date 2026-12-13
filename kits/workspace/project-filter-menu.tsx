@@ -93,7 +93,7 @@ export function ProjectFilterMenu({ filter, groups, projects, counts, hasNoProje
       }
       if (event.key === "Enter" && event.target === input.current) { event.preventDefault(); pick(entries[activeIndex], event.ctrlKey || event.metaKey); }
     }}>
-      <label className="rail-project-search"><Search size={14} /><input ref={input} value={query} aria-label="Search projects" placeholder="Find a project or group" onChange={(event) => { setQuery(event.target.value); setHighlighted(0); }} aria-activedescendant={`${prefix}-${activeIndex}`} /></label>
+      <label className="rail-project-search"><Search size={14} /><input dir="auto" ref={input} value={query} aria-label="Search projects" placeholder="Find a project or group" onChange={(event) => { setQuery(event.target.value); setHighlighted(0); }} aria-activedescendant={`${prefix}-${activeIndex}`} /></label>
       <VirtualList items={entries} itemHeight={onPick ? 45 : 31} overscan={6} className={`rail-project-results${onPick ? " project-switcher-results" : ""}`} role="listbox" scrollToIndex={activeIndex} empty={<p>No matching projects or groups</p>} renderItem={(entry, index) => {
         if (entry.kind === "heading") return <div className="rail-project-heading">{entry.label}</div>;
         const picked = entry.kind === "all" ? selected === undefined : entry.kind === "group" ? group?.id === entry.id
@@ -115,7 +115,7 @@ export function ProjectFilterMenu({ filter, groups, projects, counts, hasNoProje
             onKeyDown={(event) => { if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) { event.preventDefault(); pick(entry, true); } }}>
             {multiple ? entry.kind !== "project" ? <i className="rail-project-check-space" /> : <i aria-hidden="true" className={`rail-project-check${picked ? " checked" : ""}`}>{picked ? <Check size={10} /> : null}</i> : null}
             {entry.kind === "all" || entry.kind === "group" ? <Layers size={14} /> : entry.project ? <ProjectIcon project={entry.project} className="rail-project-tile" /> : <MessageSquare size={14} />}
-            <span className={`rail-project-name${picked ? " picked" : ""}`}><strong>{entry.label}</strong>{onPick ? <small><MiddleTruncate value={shortPath} tail={Math.min(shortPath.length - shortPath.lastIndexOf("/"), 16)} {...tooltipProps(fullPath, { side: "right" })} /></small> : null}</span>
+            <span className={`rail-project-name${picked ? " picked" : ""}`}><strong dir="auto">{entry.label}</strong>{onPick ? <small><MiddleTruncate value={shortPath} tail={Math.min(shortPath.length - shortPath.lastIndexOf("/"), 16)} {...tooltipProps(fullPath, { side: "right" })} /></small> : null}</span>
             {summary ? <small className="rail-project-summary" title={summary}>{summary}</small> : null}
             {!multiple && picked ? onPick ? <small className="current">current</small> : <Check size={13} className="rail-project-current" /> : count !== undefined ? <small className="rail-project-count">{count}</small> : null}
           </button>
@@ -124,7 +124,7 @@ export function ProjectFilterMenu({ filter, groups, projects, counts, hasNoProje
       }} />
       {onPick ? null : <footer className="rail-project-footer">
         {naming ? <>
-          <label className="rail-project-name-field"><Layers size={14} /><input ref={nameInput} value={name} maxLength={60} placeholder="Group name" aria-label="Group name" onChange={(event) => setName(event.target.value)} /></label>
+          <label className="rail-project-name-field"><Layers size={14} /><input dir="auto" ref={nameInput} value={name} maxLength={60} placeholder="Group name" aria-label="Group name" onChange={(event) => setName(event.target.value)} /></label>
           <div className="rail-project-selection"><small role="status">{duplicate ? "This name is already used" : names(naming.projects)}</small><button type="button" onClick={() => { setNaming(undefined); input.current?.focus(); }}>Cancel</button><button type="button" className="primary" disabled={!name.trim() || duplicate} onClick={save}>Save</button></div>
         </> : multiple ? <div className="rail-project-selection"><small>{selected === undefined ? "All projects" : `${selected.length} selected`}</small>{!group ? <button type="button" disabled={!selected?.length} onClick={() => beginSave()}>Save…</button> : null}<button type="button" className="primary" onClick={onClose}>Done</button></div> : <>
           <button type="button" className="rail-project-multiple" onClick={() => setMultiple(true)}><ListChecks size={14} /><span>Select multiple…</span><small>Ctrl/⌘-click</small></button>
@@ -166,7 +166,7 @@ export function RailProjectControls({ actions, counts, children }: { actions: Wo
       {...tooltipProps(open ? undefined : "Filter by project or saved group", { side: "bottom" })}
       onClick={() => { if (open) close(); else { setOpen(true); } }}>
       {single ? <ProjectIcon project={single} className="project-filter-tile" /> : <Layers size={14} />}
-      <span>{label}</span>{group ? <small>{group.projects.length}</small> : null}<ChevronDown size={10} />
+      <span dir="auto">{label}</span>{group ? <small>{group.projects.length}</small> : null}<ChevronDown size={10} />
     </button>
     <div className="rail-head-actions">{children}<button type="button" className="sidebar-action new-thread" aria-label="New thread" disabled={readOnly}
       {...tooltipProps(readOnly ? READ_ONLY_REASON : "New thread", { side: "bottom", ...(readOnly ? {} : { shortcut: registry.keybindingLabel("runtime.new-session") }) })}

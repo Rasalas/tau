@@ -68,6 +68,22 @@ describe("rendererBuild.output.manualChunks", () => {
     expect(chunk("/repo/src/renderer/components/ui/Dialog.tsx")).toBe("common");
   });
 
+  it("keeps the send and queue controls together outside the initial script", () => {
+    for (const id of ["BackgroundPill", "QueueShelf", "ComposerSendChooser", "PlanSheet", "ui/WhenPicker"]) {
+      expect(chunk("/repo/src/renderer/components/" + id + ".tsx")).toBe("composer-actions");
+    }
+  });
+
+  it("loads the helpers with their controls while leaving static dependencies alone", () => {
+    expect(chunk("/repo/src/renderer/components/composer-send-choice.ts")).toBe("composer-actions");
+    for (const id of ["steady-rows", "thread-list-sources", "compact-list-order", "use-message-search", "thread-url", "page-url"]) {
+      expect(chunk("/repo/src/renderer/touch/" + id + ".ts")).toBe("touch-surfaces");
+    }
+    const helper = "/repo/src/renderer/touch/steady-rows.ts";
+    const eager = meta({ "/repo/src/main.tsx": { isEntry: true, importedIds: [helper] }, [helper]: {} });
+    expect(rendererBuild.output.manualChunks(helper, eager)).toBeUndefined();
+  });
+
   it("groups the listed helpers unless the entry imports them itself", () => {
     expect(chunk("/repo/src/renderer/components/ui/escape-layers.ts")).toBe("common");
     expect(chunk("/repo/src/shared/runtime-version.ts")).toBe("common");
@@ -125,7 +141,7 @@ describe("rendererBuild.output.manualChunks, browser client", () => {
   });
 
   it("keeps lazy surfaces that bring no stylesheet in the common chunk", () => {
-    for (const file of ["renderer/components/Menu.tsx", "workbench/submission-controller.ts", "workbench/submission-queue.ts", "workbench/submission-optimistic.ts", "renderer/settings/settings-search.ts", "renderer/host-version-update-controls.tsx"]) expect(chunk(`/repo/src/${file}`), file).toBe("common");
+    for (const file of ["renderer/components/Menu.tsx", "renderer/settings/page-head.tsx", "renderer/settings/page-sections.tsx", "shared/extension-permissions.ts", "workbench/submission-controller.ts", "workbench/submission-queue.ts", "workbench/submission-optimistic.ts", "renderer/settings/settings-search.ts", "renderer/host-version-update-controls.tsx"]) expect(chunk(`/repo/src/${file}`), file).toBe("common");
   });
 });
 

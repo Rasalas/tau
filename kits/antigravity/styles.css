@@ -1,9 +1,2 @@
-/* The status line's sign-in link; the Providers card is the shared settings rows. */
-.antigravity-sign-in {
-  display: inline-flex; align-items: center; gap: 4px; margin-left: 6px;
-  border: 1px solid var(--acid-line); border-radius: 5px; background: var(--acid-bg);
-  color: var(--acid-text); font: 500 var(--text-2xs) var(--sans); padding: 1px 6px; cursor: pointer;
-}
-.antigravity-sign-in:hover { background: var(--acid-chip); }
 .antigravity-progress { margin: 2px 0 0; color: var(--ink-2); font: calc(var(--text-sm) + .5px)/1.45 var(--sans); }
 .antigravity-error { margin: 2px 0 0; color: var(--danger); font: calc(var(--text-sm) + .5px)/1.45 var(--sans); overflow-wrap: anywhere; }

@@ -21,7 +21,7 @@ import { ContextMeter, type ContextBreakdown } from "./ContextMeter";
 import { Popover, AttachmentLightbox, ComposerMenuItem, ComposerMenuPopover, ComposerSendChooser, ExtensionPrompt, PlanSheet, QueueShelf, ThinkingMenu } from "../deferred-surfaces";
 import type { SendChoice } from "./composer-send-choice";
 import { tooltipProps } from "./ui/Tooltip";
-import { contextChoices, formatTokens, modelFamily, modelKey, offeringKey } from "./model-offerings";
+import { contextChoices, formatTokens, modelKey, offeringKey } from "./model-offerings";
 import { ProviderIconStack } from "./ProviderIconStack";
 import { DEFAULT_RUNTIME, modelOnPlan } from "../runtime-marks";
 import { usePreferences } from "../renderer-services-context";
@@ -103,6 +103,7 @@ const NO_INLINES: readonly never[] = [];
 const DRAFT_UNSAVED = "Draft not saved: this device's storage is full. It is lost if the app reloads before you send it.";
 const NO_GATES: readonly ComposerGateContribution[] = [];
 // The picker is its own chunk: nothing of it is drawn until it opens.
+const ModelNotice = lazy(() => import("./ModelNotice").then((module) => ({ default: module.ModelNotice })));
 const ModelPicker = lazy(() => import("./ModelPicker").then((module) => ({ default: module.ModelPicker })));
 // Chips in the text load after the textarea is up, so the first key never waits for them.
 const ComposerChipLayer = lazy(() => import("./ComposerChipLayer"));
@@ -501,6 +502,7 @@ export function Composer({
     });
   };
   const [modelPickerOpen, setModelPickerOpen] = useState(false);
+  const [reviewModel, setReviewModel] = useState("");
   const [thinkingOpen, setThinkingOpen] = useState(false);
   const runtimeCatalogs = useRuntimeCatalogs(modelPickerOpen);
   const modelChipRef = useRef<HTMLButtonElement>(null);
@@ -571,9 +573,11 @@ export function Composer({
         const before = { model: snapshot?.model, level: snapshot?.thinkingLevel, runtime: runtimeChoice?.kind ?? snapshot?.backendKind };
         const wantLevel = recentLevel || before.level;
         const wasFast = speed.state?.fast === true && speed.state.available;
+        // The picker records its own choices. A direct switch also belongs in Recent.
+        if (!modelPickerOpen) preferences.noteModelUsed(offeringKey(runtime, model));
         applyModel(model, runtime);
         // The level carries over, or the next lower one the model has.
-        const cached = runtimeCatalogs.get(runtime ?? DEFAULT_RUNTIME);
+        const cached = runtimeCatalogs.get(runtime ?? DEFAULT_RUNTIME) ?? ownEntry;
         const levels = catalogLevels(cached?.status === "ready" ? cached.catalog : undefined, model);
         const parts: string[] = [];
         // Only a level that was chosen: a model without levels reports "off".
@@ -594,12 +598,13 @@ export function Composer({
         // The popover hands focus back to its chip; with a model chosen, the prompt is next once it closes.
         modelChosenRef.current = true;
       },
-      () => setModelPickerOpen(true),
+      modelPickerOpen ? () => setModelPickerOpen(true) : undefined,
     );
     // A gate that asks takes the picker's place.
     if (!passed) setModelPickerOpen(false);
   };
   const closeModelPicker = () => {
+    setReviewModel("");
     setModelPickerOpen(false);
     if (!modelChosenRef.current) return;
     modelChosenRef.current = false;
@@ -701,10 +706,12 @@ export function Composer({
   const sendButton = useRef<HTMLButtonElement>(null);
   // The context windows of the model in use: its `[1m]` twin and the like, with the catalog's sizes once asked.
   const inUse = modelSelectionAvailable ? snapshot?.model : undefined;
-  const twins = inUse ? snapshot!.models.filter((model) => model.provider === inUse.provider && modelFamily(model) === modelFamily(inUse)) : [];
-  const twinEntry = useRuntimeCatalog(twins.length > 1 ? snapshot?.backendKind ?? DEFAULT_RUNTIME : undefined);
-  const twinCatalog = twinEntry?.status === "ready" ? twinEntry.catalog : undefined;
-  const contexts = contextChoices(twins.map((model) => Object.assign({}, twinCatalog?.models.find((listed) => listed.provider === model.provider && listed.id === model.id), model)), inUse);
+  const ownEntry = useRuntimeCatalog(inUse && !readOnly ? snapshot?.backendKind ?? DEFAULT_RUNTIME : undefined);
+  const ownCatalog = ownEntry?.status === "ready" ? ownEntry.catalog : undefined;
+  const hasModelNews = useMemo(() => ownCatalog?.models.some((m) =>
+    m.provider === inUse?.provider && (m.id === inUse.id ? m.upgrade : m.availableSince)),
+  [ownCatalog, inUse?.provider, inUse?.id]);
+  const contexts = useMemo(() => contextChoices(snapshot?.models ?? [], inUse, ownCatalog?.models), [snapshot?.models, inUse, ownCatalog?.models]);
   const contextLabel = (tokens: number) => tokens ? formatTokens(tokens) : "Standard";
   const contextNow = contexts.find((choice) => choice.model.id === inUse?.id);
   useEffect(() => {
@@ -726,6 +733,7 @@ export function Composer({
     scope: attachmentScope,
     attachments,
     supportsImageInput,
+    resizeImages: prefSnapshot.resizeImages,
     attachmentRef,
     ...(inlineTakesFiles ? { takeFiles } : {}),
   });
@@ -1060,6 +1068,13 @@ export function Composer({
         );
       })() : null}
       {notice}
+      {hasModelNews && inUse && ownCatalog && snapshot && !streaming && !prompt && !notice && !adjusted && !openGate && !queue.length && !activeScopeSnapshot.submissionPending ? (
+        <Suspense fallback={null}>
+          <ModelNotice current={inUse} live={snapshot.models} catalog={ownCatalog} settings={prefSnapshot}
+            onSwitch={(model) => { chooseModel(model); closeModelPicker(); }}
+            onReview={(id) => { setReviewModel(id); setModelPickerOpen(true); }} />
+        </Suspense>
+      ) : null}
       {adjusted ? (
         <div className="composer-adjusted" role="status">
           <span>{adjusted.parts.join(" ")}</span>
@@ -1482,6 +1497,7 @@ export function Composer({
       {modelPickerOpen ? (
         <Suspense fallback={null}>
           <ModelPicker
+            initialQuery={reviewModel}
             models={runtimeOwnsModel ? [] : snapshot?.models ?? []}
             activeKey={snapshot?.model && !draftOnOtherRuntime ? modelKey(snapshot.model) : undefined}
             onSelect={chooseModel}

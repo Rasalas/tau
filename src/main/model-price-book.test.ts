@@ -80,6 +80,20 @@ describe("ModelPriceBook", () => {
   ];
   const book = new ModelPriceBook(() => models);
 
+  it("reads Pi once per batch, respects supplied names and picks up additions on the next pass", async () => {
+    const source = vi.fn(() => [...models]);
+    const indexed = new ModelPriceBook(source, () => "2026-03-19", () => ({ name: "Friendly", releasedAt: "2026-03-21", deprecated: true }));
+    expect(indexed.enrich({ provider: "api", id: "m-3", name: "m-3" })).toEqual({
+      provider: "api", id: "m-3", name: "Friendly", releasedAt: "2026-03-21", deprecated: true,
+    });
+    expect(indexed.enrich({ provider: "api", id: "m-1", name: "Custom" }).name).toBe("Custom");
+    expect(source).toHaveBeenCalledTimes(1);
+    await Promise.resolve();
+    source.mockReturnValue([...models, { provider: "api", id: "m-3", contextWindow: 12345 }]);
+    expect(indexed.lookup("api", "m-3")?.contextWindow).toBe(12345);
+    expect(source).toHaveBeenCalledTimes(2);
+  });
+
   it("keeps the provider's own facts and borrows a price another provider names", () => {
     expect(book.lookup("plan", "m-1")).toEqual({ price: { input: 3, output: 15, cacheRead: 0.3 }, contextWindow: 100, images: false });
     expect(book.lookup("other", "m-2-20260101")).toEqual({ price: { input: 1, output: 2 } });

@@ -41,6 +41,8 @@ const REASONS: Record<CleanupReason, string> = {
 const BLOCKERS: Record<CleanupBlocker, string> = {
   "not-recorded": "not made by Tau",
   missing: "folder is gone",
+  "git-operation": "Git operation in progress",
+  "submodule-files": "files inside a submodule",
   "inspection-failed": "Git could not read it",
   "outside-worktrees-dir": "outside the worktrees folder",
   "not-linked": "not a linked worktree",

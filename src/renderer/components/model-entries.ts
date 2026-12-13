@@ -35,7 +35,7 @@ export interface ModelEntry {
   ways: Offering[];
 }
 
-const plainness = (offering: Offering) => (offering.model.id.includes("[") ? 2 : 0) + (/-\d{8}$/u.test(offering.model.id) ? 1 : 0);
+const plainness = (offering: Offering) => (offering.model.id.includes("[") ? 2 : 0) + (/-(?:\d{8}|\d{4}-\d{2}-\d{2})$/u.test(offering.model.id) ? 1 : 0);
 
 /** Offerings grouped by model; `prefer` (the model in use) stands for its way over a plainer twin. */
 export function modelEntries(offerings: readonly Offering[], prefer?: string): ModelEntry[] {

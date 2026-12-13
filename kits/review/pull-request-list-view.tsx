@@ -21,6 +21,7 @@ import { listAcrossMachines, projectId, useProjects, useThreadReader } from "./p
 import { useProjectsInRailOrder, type ProjectOrderSource } from "./project-order.js";
 
 export { listAcrossMachines, projectsByMachine, type ProjectsByMachine } from "./pull-request-lists.js";
+import { parseRequestUrl } from "./pull-request-json.js";
 import { REVIEWS_PAGE } from "./local-reviews.js";
 import { providerInfo, requestNumber, type PullRequestList, type PullRequestListEntry, type PullRequestListState, type PullRequestLists } from "./protocol.js";
 import { RequestCacheNotice, useRequestConnection } from "./pull-request-offline.js";
@@ -227,6 +228,23 @@ function moveFocus(event: KeyboardEvent<HTMLElement>): void {
   rows[next]!.focus();
 }
 
+// A full reference belongs to the detail view. Never forward a pasted URL
+// (which may include a private query string) to the list search endpoint.
+const singleUrl = (value: string) => /^https?:\/\/\S+$/iu.test(value.trim());
+function requestFromSearch(value: string) {
+  if (!singleUrl(value)) return;
+  try {
+    const url = new URL(value.trim());
+    if (url.username || url.password) return;
+    const checks = /\/pull\/\d+\/checks\/?$/u.test(url.pathname);
+    url.pathname = url.pathname.replace(/(\/pull\/\d+)\/(?:files|checks|commits)\/?$/u, "$1");
+    const ref = parseRequestUrl(url.href);
+    if (ref && Number.isSafeInteger(ref.number) && ref.number > 0) return { ref, checks };
+  } catch {
+    // Invalid URL or malformed percent escape.
+  }
+}
+
 type Grouping = "involvement" | "project";
 const GROUPINGS: Array<{ value: Grouping; label: string }> = [{ value: "involvement", label: "Involvement" }, { value: "project", label: "Project" }];
 
@@ -243,7 +261,7 @@ export function PullRequestListView({ params, handle, actions, client, open, sur
   handle?: Pick<StageTabHandle, "setTitle">;
   actions: WorkbenchActions;
   client: PullRequestClient;
-  open(entry: PullRequestListEntry, workspace?: string, focus?: "checks"): void;
+  open(entry: Pick<PullRequestListEntry, "ref"> & { title?: string }, workspace?: string, focus?: "checks"): void;
   surface?: "tab" | "page";
   /** The rail's project order for the project menu; absent, the order the projects came in. */
   projectOrder?: ProjectOrderSource;
@@ -303,7 +321,7 @@ export function PullRequestListView({ params, handle, actions, client, open, sur
   }, [onPage, scope, labels, author, host]);
 
   // Only the free text goes to the host; qualifiers narrow the rows already here.
-  const typedText = useMemo(() => arrangeList([], { involvement: "all", sort: "ready", query, menu: {} }).search, [query]);
+  const typedText = useMemo(() => singleUrl(query) ? "" : arrangeList([], { involvement: "all", sort: "ready", query, menu: {} }).search, [query]);
   useEffect(() => {
     const timer = window.setTimeout(() => setSearch(typedText), SEARCH_DELAY_MS);
     return () => window.clearTimeout(timer);
@@ -468,10 +486,38 @@ export function PullRequestListView({ params, handle, actions, client, open, sur
     {loading && list ? <Spinner size="xs" label="Refreshing" /> : null}
     <button className="icon-button compact" aria-label="Refresh pull requests" title="Refresh" disabled={loading} onClick={() => void load()}><RefreshCw size={13} /></button>
   </>;
+  const openReference = (value: string, field: HTMLInputElement) => {
+    const target = requestFromSearch(value);
+    if (!target) return false;
+    const { ref, checks } = target;
+    const key = `${ref.host}/${ref.repo}`;
+    const knownSite = list?.repositories.some((repo) => repo.startsWith(`${ref.host}/`));
+    if (!knownSite && !["github.com", "gitlab.com", "bitbucket.org", "codeberg.org", "dev.azure.com"].includes(ref.host)) {
+      actions.notify("Open a project on this site before opening its requests.", "warning");
+      return true;
+    }
+    const match = list?.entries.find((entry) => entry.ref.url === ref.url);
+    const where = list?.workspaces.get(key);
+    if (checks) open(match ?? { ref }, where, "checks");
+    else open(match ?? { ref }, where);
+    setQuery("");
+    setSearch("");
+    if (phone) field.blur();
+    return true;
+  };
   const searchField = (
     <label className="pr-list-search">
       {loading && search ? <Spinner size="xs" label="Searching" /> : <Search size={phone ? 16 : 13} aria-hidden="true" />}
-      <input type="search" aria-label="Search pull requests" placeholder={phone ? "Search, or label:bug" : "Search pull requests, or label:bug"} value={query} onChange={(event) => setQuery(event.target.value)} />
+      <input type="search" aria-label="Search pull requests" placeholder={phone ? "Search or paste a link" : "Search, use label:bug or paste a link"}
+        value={query} onChange={(event) => setQuery(event.target.value)}
+        onPaste={(event) => {
+          const field = event.currentTarget;
+          if (field.selectionStart === 0 && field.selectionEnd === field.value.length && openReference(event.clipboardData.getData("text/plain"), field)) event.preventDefault();
+        }}
+        onKeyDown={(event) => {
+          if (event.key === "Enter" && !event.nativeEvent.isComposing && openReference(event.currentTarget.value, event.currentTarget)) event.preventDefault();
+        }}
+      />
     </label>
   );
   const menus = (

@@ -6,7 +6,7 @@ import { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { InMemoryCredentialStore } from "@earendil-works/pi-ai";
 import { opencodeProvider } from "@earendil-works/pi-ai/providers/opencode";
 import { opencodeGoProvider } from "@earendil-works/pi-ai/providers/opencode-go";
-import { createPiModelRuntime, resetOpenCodeCatalogCache } from "./pi-model-runtime.js";
+import { createPiModelRuntime, resetOpenCodeCatalogCache, revalidatePiCatalog } from "./pi-model-runtime.js";
 
 beforeEach(() => {
   vi.stubEnv("PI_OFFLINE", undefined);
@@ -56,6 +56,34 @@ describe("createPiModelRuntime", () => {
       refreshOnCreate: false,
     });
     expect(refresh).toHaveBeenLastCalledWith({ allowNetwork: true, signal: expect.any(AbortSignal) });
+  });
+
+  it("checks Pi after an hour or on demand, respecting offline mode and excluding legacy Google subscriptions", async () => {
+    vi.stubEnv("TAU_NO_MODEL_CATALOG", "1");
+    const active = await ModelRuntime.create({ credentials: new InMemoryCredentialStore(), modelsPath: null, refreshOnCreate: false });
+    const local = vi.spyOn(active, "refresh").mockResolvedValue({ aborted: false, errors: new Map() });
+    const runtime = await ModelRuntime.create({ credentials: new InMemoryCredentialStore(), modelsPath: null, refreshOnCreate: false });
+    vi.spyOn(ModelRuntime, "create").mockResolvedValueOnce(active).mockResolvedValue(runtime);
+    const refresh = vi.spyOn(runtime, "refresh").mockResolvedValue({ aborted: false, errors: new Map() });
+    const now = vi.spyOn(Date, "now").mockReturnValue(10_000);
+    await createPiModelRuntime("/agent");
+    await createPiModelRuntime("/agent");
+    refresh.mockClear();
+    local.mockClear();
+    await revalidatePiCatalog(runtime, false);
+    expect(refresh).not.toHaveBeenCalled();
+    now.mockReturnValue(10_000 + 3_600_000);
+    await revalidatePiCatalog(runtime, false);
+    expect(refresh).toHaveBeenCalledOnce();
+    vi.spyOn(runtime, "isUsingSubscription").mockImplementation((id) => id === "google");
+    await revalidatePiCatalog(runtime, true, active);
+    expect(local).toHaveBeenCalledExactlyOnceWith({ allowNetwork: false, signal: expect.any(AbortSignal) });
+    expect(refresh).toHaveBeenCalledTimes(2);
+    expect(refresh).toHaveBeenLastCalledWith(expect.objectContaining({ force: true, allowNetwork: true, providers: expect.arrayContaining(["openai"]) }));
+    expect(refresh.mock.calls.at(-1)?.[0]?.providers).not.toContain("google");
+    vi.stubEnv("PI_OFFLINE", "1");
+    await revalidatePiCatalog(runtime, true);
+    expect(refresh).toHaveBeenCalledTimes(2);
   });
 
   it("supplements opencode models from models.dev so new models stream through the native provider", async () => {

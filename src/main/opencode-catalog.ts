@@ -1,3 +1,4 @@
+import { modelDate } from "../shared/model-date.js";
 import type { Api, Model, Provider } from "@earendil-works/pi-ai";
 
 const SDK_APIS: Record<string, Api> = {
@@ -22,9 +23,10 @@ function catalogModels(provider: Provider, value: unknown): Model<Api>[] {
   const entries = record(catalog?.models);
   if (!entries) throw new Error(`Invalid OpenCode catalog for ${provider.id}`);
   const baseline = provider.getModels();
+  const known = new Set(baseline.map((model) => model.id));
   return Object.entries(entries).flatMap(([id, raw]): Model<Api>[] => {
     const entry = record(raw);
-    if (baseline.some((model) => model.id === id)) return [];
+    if (known.has(id) || entry?.status === "deprecated" || !/^[a-zA-Z0-9][a-zA-Z0-9._:@/+-]{0,127}$/u.test(id) || id.includes("..")) return [];
     const npm = record(entry?.provider)?.npm ?? catalog?.npm;
     const api = typeof npm === "string" ? SDK_APIS[npm] : undefined;
     const template = baseline.find((model) => model.api === api);
@@ -88,11 +90,9 @@ export function openCodeCatalogSubset(catalog: unknown, providerIds: readonly st
   return Object.fromEntries(providerIds.flatMap((id) => (id in all ? [[id, all[id]]] : [])));
 }
 
-const RELEASE_DATE = /^\d{4}-\d{2}(?:-\d{2})?$/u;
-
 /** The id a release date is filed under: no provider prefix, no bracketed variant, no date suffix. */
 export function releaseDateKey(id: string): string {
-  return id.slice(id.lastIndexOf("/") + 1).replace(/\[[^\]]*\]$/u, "").replace(/-\d{8}$/u, "").toLowerCase();
+  return id.slice(id.lastIndexOf("/") + 1).replace(/\[[^\]]*\]$/u, "").replace(/-(?:\d{8}|\d{4}-\d{2}-\d{2})$/u, "").toLowerCase();
 }
 
 /**
@@ -103,8 +103,8 @@ export function releaseDates(catalog: unknown): Map<string, string> {
   const dates = new Map<string, string>();
   for (const provider of Object.values(record(catalog) ?? {})) {
     for (const [id, raw] of Object.entries(record(record(provider)?.models) ?? {})) {
-      const date = record(raw)?.release_date;
-      if (typeof date !== "string" || !RELEASE_DATE.test(date)) continue;
+      const date = modelDate(record(raw)?.release_date);
+      if (!date || id.length > 300) continue;
       const key = releaseDateKey(id);
       const held = dates.get(key);
       if (held === undefined || date < held) dates.set(key, date);

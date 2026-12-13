@@ -21,6 +21,33 @@ it("closes when tapping the space around the image, but keeps image taps open", 
   expect(close).toHaveBeenCalledOnce();
 });
 
+it("keeps trackpad zoom in the image and drops the native listeners on a slide change", () => {
+  render(<AttachmentLightbox images={[...images, { ...images[0]!, key: "two", alt: "Other" }]} index={0} onClose={vi.fn()} />);
+  const image = screen.getByRole("img", { name: "Test image" });
+  const pinch = { ctrlKey: true, deltaY: -10, cancelable: true };
+  expect(fireEvent.wheel(image, { deltaY: 10, cancelable: true })).toBe(true);
+  expect(fireEvent.wheel(image, pinch)).toBe(false);
+  expect(fireEvent.wheel(image, pinch)).toBe(false);
+  expect(screen.getByText("122%")).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Next media" }));
+  expect(fireEvent.wheel(image, pinch)).toBe(true);
+  expect(screen.getByText("100%")).toBeTruthy();
+});
+
+it("uses cumulative WebKit pinch scales without applying them twice", () => {
+  render(<AttachmentLightbox images={images} index={0} onClose={vi.fn()} />);
+  const image = screen.getByRole("img", { name: "Test image" });
+  const send = (type: string, scale: number) => fireEvent(image, Object.assign(new Event(type, { cancelable: true }), { scale }));
+  expect(send("gesturestart", 1)).toBe(false);
+  expect(send("gesturechange", 1.5)).toBe(false);
+  send("gesturechange", 2);
+  expect(image.style.transform).toBe("scale(2)");
+  send("gestureend", 2);
+  send("gesturestart", 1);
+  send("gesturechange", 0.75);
+  expect(image.style.transform).toBe("scale(1.5)");
+});
+
 it("pinches out and back to fit without closing the preview", () => {
   const close = vi.fn();
   render(<AttachmentLightbox images={images} index={0} onClose={close} />);

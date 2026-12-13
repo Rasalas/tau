@@ -97,9 +97,8 @@ import { LIMIT_CONTINUATION_PROMPT, ThreadLimits } from "./thread-limits.js";
 import { TurnSettlement } from "./turn-settlement.js";
 import { ModelPriceBook, piNewThreadCatalog } from "./model-price-book.js";
 import { createModelAuth } from "./model-auth.js";
-import { modelReleaseDate, useModelCatalog } from "./pi-model-runtime.js";
-import { SignedModelCatalog, modelCatalogKeys } from "./model-catalog.js";
-import { RELEASE_PUBLIC_KEYS } from "../shared/release-keys.js";
+import { modelReleaseDate, modelDetails, revalidatePiCatalog } from "./pi-model-runtime.js";
+import { followModelCatalog } from "./model-updates.js";
 import { runtimeChoices } from "./host-resources.js";
 import { RuntimeCatalogs, type RuntimeCatalogSource } from "./runtime-catalogs.js";
 import { RuntimeGate } from "./runtime-gate.js";
@@ -288,7 +287,7 @@ export function buildPiHostComponents(options: PiHostOptions, deps: PiHostDeps):
   const pricing = new UsagePricing({
     load: async () => {
       const data = await completions.catalogData();
-      const book = new ModelPriceBook(data.known, modelReleaseDate);
+      const book = new ModelPriceBook(data.known, modelReleaseDate, modelDetails);
       return { apiPrice: (provider, model) => book.lookup(provider ?? "", model)?.price, subscription: data.subscription };
     },
     readPrices: () => readModelPrices(defaultHostConfigManager.readSync().modelPrices),
@@ -557,7 +556,7 @@ export function buildPiHostComponents(options: PiHostOptions, deps: PiHostDeps):
     modelAuth: createModelAuth({
       runtime: () => completions.modelRuntime(),
       changed: () => {
-        catalogs.recheck("pi");
+        catalogs.recheck("pi", false);
         publication.credentialsChanged();
       },
     }),
@@ -666,7 +665,7 @@ export function buildPiHostComponents(options: PiHostOptions, deps: PiHostDeps):
     && !threads.list().some(({ runtime }) => runtime && (runtime.state.streaming || runtime.adapterStreaming || runtime.adapterPending > 0
       || runtime.compactionPending || runtime.pendingClientMessageIds.length > 0 || runtime.inFlightClientMessageIds.size > 0
       || turnsInFlight.get(runtime.threadId)?.writer?.pid === process.pid)));
-  const catalogs = runtimeCatalogs(options, deps, completions, piAdapter, () => seam.backends.values(), emit, (kind) => void publication.recheckVersion(kind), preparation);
+  const catalogs = runtimeCatalogs(options, deps, completions, piAdapter, () => seam.backends.values(), emit, (kind) => void publication.recheckVersion(kind), preparation, () => publication.credentialsChanged());
   // `disabledExtensions` is the one list every client follows; the host's halves follow it too.
   const hostExtensions = new HostExtensionRegistry(seam.services, (event) => emit(event), {
     disabled: () => {
@@ -773,6 +772,11 @@ export function buildPiHostComponents(options: PiHostOptions, deps: PiHostDeps):
       ? { type: "user-message", sessionId: threadId, message }
       : { type: "assistant-end", sessionId: threadId, message }),
     emitRuntimeEvent: (threadId, event) => events.backend(threadId, event),
+    catalogChanged: (kind, threadId) => {
+      void catalogs.recheck(kind).then(() => {
+        if (deps.getActive()?.threadId === threadId) return publication.publishActiveCatalog();
+      }).catch((error: unknown) => deps.log("runtime-catalog.publish-failed", deps.errorMessage(error)));
+    },
     logRuntimePhase: (phase, startedAt, reason, phaseCwd) => deps.logRuntimePhase(phase, startedAt, reason, phaseCwd),
     log: (label, detail) => deps.log(label, detail),
     errorMessage: (error) => deps.errorMessage(error),
@@ -801,7 +805,6 @@ export function buildPiHostComponents(options: PiHostOptions, deps: PiHostDeps):
     runtimeInUse: (kind) => runtimeGate.inUse(kind),
     prepareToolUpdates: async (kind) => { await toolUpdates?.ensure(kind); },
   });
-  let refreshModelCatalog: (() => Promise<void>) | undefined;
   toolUpdates = new RuntimeToolUpdates({
     backends: () => seam.backends.values(),
     inUse: (kind) => runtimeGate.inUse(kind),
@@ -809,20 +812,33 @@ export function buildPiHostComponents(options: PiHostOptions, deps: PiHostDeps):
     recheck: async (kind) => { await Promise.all([publication.recheckVersion(kind), catalogs.recheck(kind)]); },
     changed: () => void publication.publishActiveCatalog().catch(() => undefined),
     ...(options.runtimeCatalogsPath ? { file: join(dirname(options.runtimeCatalogsPath), "runtime-tool-updates.json") } : {}),
-    refresh: async () => {
-      await refreshModelCatalog?.();
+    modelCatalog: () => catalogs.metadataStatus(),
+    refresh: async (toolsReady) => {
       const kinds = ["pi", ...[...seam.backends.values()].map((provider) => provider.kind)];
-      await Promise.all(kinds.map((kind) => Promise.all([publication.recheckVersion(kind), catalogs.recheck(kind)])));
+      await Promise.all([
+        catalogs.refreshMetadata().then(() => Promise.all(kinds.map((kind) => catalogs.recheck(kind)))),
+        toolsReady.then(() => Promise.all(kinds.map((kind) => publication.recheckVersion(kind)))),
+      ]);
+      await publication.publishActiveCatalog();
     },
     automatic: options.warmRuntimeCatalogs === true,
     safeMode,
     log: (label, detail) => deps.log(label, detail),
   });
   if (options.warmRuntimeCatalogs === true && options.runtimeCatalogsPath && !safeMode) {
-    refreshModelCatalog = followModelCatalog(join(dirname(options.runtimeCatalogsPath), "model-catalog.json"), getAgentDir(), (label, detail) => deps.log(label, detail), () => {
-      publication.credentialsChanged();
-      void catalogs.recheck("pi");
-    });
+    catalogs.follow(followModelCatalog({
+      folder: dirname(options.runtimeCatalogsPath),
+      agentDir: getAgentDir(),
+      log: (label, detail) => deps.log(label, detail),
+      changed: (fromDisk) => {
+        publication.credentialsChanged();
+        if (fromDisk) void catalogs.recheck("pi", false);
+      },
+      revalidate: async (maxAge) => {
+        await catalogs.revalidate(maxAge);
+        await publication.publishActiveCatalog();
+      },
+    }));
   }
   const hostConfig = defaultHostConfigManager.readSync(deps.getCwd());
   /**
@@ -1024,9 +1040,10 @@ function runtimeCatalogs(
   emit: Emit,
   programChanged: (kind: ThreadBackendKind) => void,
   preparation: HostPreparationQueue,
+  piRefreshed: () => void,
 ): RuntimeCatalogs {
   let book: Promise<ModelPriceBook | undefined> | undefined;
-  const priceBook = () => book ??= completions.catalogData().then((data) => new ModelPriceBook(data.known, modelReleaseDate), () => {
+  const priceBook = () => book ??= completions.catalogData().then((data) => new ModelPriceBook(data.known, modelReleaseDate, modelDetails), () => {
     book = undefined;
     return undefined;
   });
@@ -1035,9 +1052,11 @@ function runtimeCatalogs(
     owner: completions,
     capabilities: piAdapter.capabilities,
     complete: true,
-    load: async () => {
+    load: async (request) => {
+      const runtime = await completions.modelRuntime();
+      if (await revalidatePiCatalog(runtime, request?.fresh === true, deps.getActive()?.runtime?.session.modelRuntime)) piRefreshed();
       const data = await completions.catalogData();
-      return piNewThreadCatalog({ ...data, book: await priceBook() ?? new ModelPriceBook(data.known, modelReleaseDate) });
+      return piNewThreadCatalog({ ...data, book: await priceBook() ?? new ModelPriceBook(data.known, modelReleaseDate, modelDetails) });
     },
   };
   return new RuntimeCatalogs({
@@ -1047,7 +1066,7 @@ function runtimeCatalogs(
         kind: provider.kind,
         owner: provider,
         capabilities: provider.adapter.capabilities,
-        load: () => provider.newThreadCatalog!(),
+        load: (request) => provider.newThreadCatalog!(request),
         ...(provider.programKey ? { programKey: () => provider.programKey!() } : {}),
       }]
       : [])],
@@ -1059,38 +1078,4 @@ function runtimeCatalogs(
     ...(options.runtimeCatalogsPath ? { file: options.runtimeCatalogsPath } : {}),
     ...(options.logger ? { logger: { warn: (message, detail) => options.logger!.warn(message, detail) } } : {}),
   });
-}
-
-/** How long start-up has the network to itself before the catalog is fetched. */
-const MODEL_CATALOG_DELAY_MS = 30_000;
-const MODEL_CATALOG_EVERY_MS = 6 * 60 * 60_000;
-
-/**
- * Tau's signed model catalog for Pi: the last good one from disk at once, a
- * newer one from the website once a day (`TAU_MODEL_CATALOG_URL` and
- * `TAU_MODEL_CATALOG_KEY` point a test host at its own; `TAU_NO_MODEL_CATALOG=1`
- * and `PI_OFFLINE` keep it off the network).
- */
-function followModelCatalog(file: string, agentDir: string, log: (label: string, detail?: string) => void, changed: () => void): () => Promise<void> {
-  const env = process.env;
-  const url = env.TAU_MODEL_CATALOG_URL?.trim();
-  const feed = new SignedModelCatalog({ file, keys: modelCatalogKeys(env, RELEASE_PUBLIC_KEYS), ...(url ? { url } : {}), log });
-  void feed.load().then(() => { if (feed.current()) { useModelCatalog(feed.current(), agentDir); changed(); } });
-  const offline = env.TAU_NO_MODEL_CATALOG === "1" || env.PI_OFFLINE !== undefined;
-  // The Refresh button: asked now, however fresh the held one is.
-  const now = async () => {
-    if (offline || !await feed.refresh(true)) return;
-    useModelCatalog(feed.current(), agentDir);
-    changed();
-  };
-  if (offline) return now;
-  const check = () => {
-    void feed.refresh().then((newer) => {
-      if (!newer) return;
-      useModelCatalog(feed.current(), agentDir);
-      changed();
-    }).finally(() => { setTimeout(check, MODEL_CATALOG_EVERY_MS).unref?.(); });
-  };
-  setTimeout(check, MODEL_CATALOG_DELAY_MS).unref?.();
-  return now;
 }

@@ -2,7 +2,7 @@ import type { ThreadBackendKind, UiRuntimeBackend } from "../../shared/contracts
 import type { RuntimeCatalogEntry } from "../../workbench/runtime-catalog-store";
 import { DEFAULT_RUNTIME } from "../runtime-marks";
 import { runtimeUpdate } from "../runtime-update";
-import { MAKER_ORDER } from "./model-entries";
+import { MAKER_ORDER, modelMaker } from "./model-entries";
 
 export const FAVOURITES_VIEW = "favourites";
 export const RECENT_VIEW = "recent";
@@ -26,6 +26,18 @@ export const BLOCKED: ReadonlySet<RuntimeStatus> = new Set(["not-installed", "si
 /** A runtime with its state as far as the picker knows it. */
 export interface RuntimeEntry { backend: UiRuntimeBackend; status: RuntimeStatus; listed: boolean }
 
+/** Empty searches can lead straight to setup when only one runtime fits. */
+export function setupForSearch(query: string, runtimes: readonly RuntimeEntry[]): RuntimeEntry | undefined {
+  const name = query.trim().toLowerCase();
+  if (!name) return undefined;
+  const program = name === "agy" ? "antigravity" : name;
+  const maker = modelMaker({ provider: name, id: name });
+  const matches = runtimes.filter(({ backend, status }) => BLOCKED.has(status) && (
+    backend.kind === program || backend.label.toLowerCase() === name || backend.homeProviders?.includes(maker)
+  ));
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
 /**
  * One entry of the picker's rail: Favourites, Recent, every maker of a listed
  * model, then the runtimes that list none yet but can run a thread.
@@ -33,6 +45,7 @@ export interface RuntimeEntry { backend: UiRuntimeBackend; status: RuntimeStatus
 export type ViewEntry =
   | { kind: "favourites"; key: string }
   | { kind: "recent"; key: string }
+  | { kind: "releases"; key: string }
   | { kind: "maker"; key: string; maker: string }
   | ({ kind: "runtime"; key: string } & RuntimeEntry);
 
@@ -67,12 +80,13 @@ export function pickerRuntimes(catalogRuntime: ThreadBackendKind = DEFAULT_RUNTI
  * The rail: known makers in their order, the other sets by name, then the runtimes that list nothing.
  * A runtime that is not set up stays in Settings; the thread's own (`keep`) stays to say why it cannot run.
  */
-export function pickerViews(makers: Iterable<string>, runtimes: readonly RuntimeEntry[], label: (maker: string) => string, keep?: ThreadBackendKind): ViewEntry[] {
+export function pickerViews(makers: Iterable<string>, runtimes: readonly RuntimeEntry[], label: (maker: string) => string, keep?: ThreadBackendKind, hasReleases = false): ViewEntry[] {
   const rank = (maker: string) => { const at = MAKER_ORDER.indexOf(maker); return at < 0 ? MAKER_ORDER.length : at; };
   const sorted = [...new Set(makers)].sort((a, b) => rank(a) - rank(b) || label(a).localeCompare(label(b)));
   return [
     { kind: "favourites", key: FAVOURITES_VIEW },
     { kind: "recent", key: RECENT_VIEW },
+    ...(hasReleases ? [{ kind: "releases" as const, key: "releases" }] : []),
     ...sorted.map((maker): ViewEntry => ({ kind: "maker", key: makerView(maker), maker })),
     ...runtimes.filter((entry) => !entry.listed && (!BLOCKED.has(entry.status) || entry.backend.kind === keep)).map((entry): ViewEntry => Object.assign({ kind: "runtime" as const, key: runtimeView(entry.backend.kind) }, entry)),
   ];

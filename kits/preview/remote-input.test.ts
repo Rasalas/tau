@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { activateHostKit } from "../../src/main/test-support/host-kit-harness.js";
 import { EMPTY_PREVIEW_STATE, PREVIEW_HOST_EXTENSION_ID } from "./protocol.js";
 import { createPreviewHostExtension, type PreviewSurface } from "./host.js";
-import { cdpInputCommands, pageInput, previewFocusKind, readPreviewInput, type PreviewPageInput } from "./remote-input.js";
+import { cdpInputCommands, pageInput, previewFieldBounds, previewFocusKind, readPreviewInput, type PreviewPageInput } from "./remote-input.js";
 
 afterEach(() => { document.body.innerHTML = ""; });
 
@@ -47,6 +47,21 @@ describe("input from a device", () => {
     expect(cdpInputCommands({ kind: "text", text: "a" }, { touch: true })).toEqual([["Input.insertText", { text: "a" }]]);
   });
 
+  it("returns only normalized visible field bounds without values or labels", () => {
+    document.body.innerHTML = '<input type="password" value="private"><input readonly><input type="checkbox"><input disabled><textarea></textarea>';
+    for (const node of document.querySelectorAll("input,textarea")) {
+      node.getBoundingClientRect = () => ({ top: 0, bottom: innerHeight / 2, left: -20, right: innerWidth / 4 } as DOMRect);
+    }
+    const previous = Object.getOwnPropertyDescriptor(document, "elementFromPoint");
+    try {
+      Object.defineProperty(document, "elementFromPoint", { configurable: true, value: () => document.querySelector("input") });
+      expect(previewFieldBounds()).toEqual([[0, 0, 0.25, 0.5]]);
+    } finally {
+      if (previous) Object.defineProperty(document, "elementFromPoint", previous);
+      else Reflect.deleteProperty(document, "elementFromPoint");
+    }
+  });
+
   it("tells a secret field from a plain one and from none", () => {
     document.body.innerHTML = `<input id="user"><input id="pass" type="password"><button id="go">Go</button><div id="note" contenteditable="true"></div>`;
     const focus = (id: string) => (document.getElementById(id) as HTMLElement).focus();
@@ -75,7 +90,7 @@ describe("the page on other devices", () => {
       setAppearance: async () => undefined,
       state: () => ({ ...EMPTY_PREVIEW_STATE, url, title: "Login" }),
       viewport: () => ({ width: 1000, height: 500 }),
-      evaluate: async () => options.focus ?? "field",
+      evaluate: async (expression) => expression.includes("getBoundingClientRect") ? [[0, 0, 0.25, 0.5]] : options.focus ?? "field",
       capture: async (maxWidth) => { captures.push(maxWidth); return { base64: `JPEG${String(shot)}`, width: maxWidth, height: Math.round(maxWidth / 2) }; },
       record: async () => ({ chunks: [], mimeType: "video/webm" }),
       pressKey: () => undefined,
@@ -128,7 +143,8 @@ describe("the page on other devices", () => {
     const { invoke, inputs } = await activate();
     await invoke("open", { url: "http://localhost:18727/" });
     const readOnly = { kind: "workbench-client", connection: "phone", pairedClient: "c1", readOnly: true } as const;
-    await expect(invoke("live-frame", { maxWidth: 390 }, readOnly)).resolves.toMatchObject({ width: 390 });
+    await expect(invoke("live-frame", { maxWidth: 390, fieldBounds: true }, readOnly)).resolves.not.toHaveProperty("fields");
+    await expect(invoke("live-frame", { maxWidth: 390, fieldBounds: true })).resolves.toMatchObject({ fields: [[0, 0, 0.25, 0.5]] });
     await expect(invoke("input", { kind: "click", x: 0.1, y: 0.1 }, readOnly)).rejects.toThrow();
     expect(inputs).toEqual([]);
   });

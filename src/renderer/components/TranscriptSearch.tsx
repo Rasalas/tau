@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ChevronDown, ChevronUp, RotateCw, Search, X } from "lucide-react";
 import type { TranscriptFindResult } from "../extension-system";
+import { chordFromKeyboardEvent, isImeComposing } from "../keybindings";
 import { findWordTokens, foldFindWords, type TranscriptFindMode } from "../../workbench/transcript-find";
 import type { UiMessage } from "../../shared/contracts";
 
@@ -72,8 +73,6 @@ export function TranscriptSearch({ messages, find, onJump, onActive, onClose, fo
   // Wait for the authoritative best message before scrolling. A loaded tail may
   // hold an incidental substring while the global snippet belongs to an older turn.
   const matches = useMemo(() => [...(whole ?? (mode === "all-words" && searching ? [] : loaded))].reverse(), [loaded, whole, mode, searching]);
-  const matchesRef = useRef(matches);
-  matchesRef.current = matches;
 
   useEffect(() => {
     if (!find || !needle) { setRemote(undefined); return; }
@@ -142,12 +141,15 @@ export function TranscriptSearch({ messages, find, onJump, onActive, onClose, fo
       <Search size={14} color="var(--muted)" />
       <input
         ref={inputRef}
+        data-keybinding-context="threadFind"
         type="text"
         placeholder="Find in transcript…"
         value={query}
         onChange={(e) => { setMode("literal"); setQuery(e.target.value); }}
         onKeyDown={(e) => {
-          if (e.key === "Enter") {
+          if (isImeComposing(e.nativeEvent)) return;
+          const chord = chordFromKeyboardEvent(e.nativeEvent);
+          if (e.key === "Enter" || chord === "mod+g" || chord === "mod+shift+g") {
             e.preventDefault();
             step(e.shiftKey ? -1 : 1);
           } else if (e.key === "Escape") {

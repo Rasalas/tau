@@ -1,6 +1,6 @@
 import { MobileModelPicker } from "./MobileModelPicker";
 import { lazy, Suspense, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type KeyboardEvent, type ReactNode, type RefObject } from "react";
-import { ChevronDown, ChevronUp, History, Plus, Search, SlidersHorizontal, Star } from "lucide-react";
+import { CalendarDays, ChevronDown, ChevronUp, History, Plus, Search, SlidersHorizontal, Star } from "lucide-react";
 import type { ThreadBackendKind, UiModel, UiRuntimeBackend } from "../../shared/contracts";
 import type { ModelBadgeContribution, ModelSelectionContribution } from "../extension-system";
 import { catalogLevels, type RuntimeCatalogEntry } from "../../workbench/runtime-catalog-store";
@@ -9,10 +9,10 @@ import { modelPresentation } from "../model-manifest";
 import { getHostClient } from "../host-client-context";
 import { usePreferences } from "../renderer-services-context";
 import { DEFAULT_RUNTIME } from "../runtime-marks";
-import { runtimeUpdate } from "../runtime-update";
+import { modelCatalogNote, runtimeUpdate } from "../runtime-update";
 import { THINKING_LABELS } from "../thinking-levels";
 import {
-  BLOCKED, FAVOURITES_VIEW, RUNTIME_STATUS_LABELS, makerView, pickerRuntimes, pickerViews, runtimeView, type RuntimeEntry, type ViewEntry,
+  BLOCKED, FAVOURITES_VIEW, RUNTIME_STATUS_LABELS, makerView, pickerRuntimes, pickerViews, runtimeView, setupForSearch, type RuntimeEntry, type ViewEntry,
 } from "./model-picker-rail";
 import {
   NO_FILTERS, filterCount, modelBilling, modelFamily, modelKey, offeringKey, orderedPositions, passesFilters, searchOfferings,
@@ -136,6 +136,7 @@ function focusColumn(column: HTMLElement | null): boolean {
  * or, under a pill, one of its ways. Thinking, context window and speed are the composer's own chip.
  */
 export function ModelPicker({
+  initialQuery = "",
   models,
   activeKey,
   onSelect,
@@ -157,6 +158,7 @@ export function ModelPicker({
   placeAgainst,
   side = "top",
 }: {
+  initialQuery?: string;
   models: readonly UiModel[];
   /** `provider/id` of the model in use, from the catalog on hand. */
   activeKey?: string;
@@ -213,14 +215,26 @@ export function ModelPicker({
   const onHand = catalogRuntime ?? DEFAULT_RUNTIME;
   const threadRuntime = runtime ?? onHand;
   const draft = onSelectRuntime !== undefined;
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(initialQuery);
   const [sort, setSort] = useState<OfferingSort>("relevance");
   const [filters, setFilters] = useState<OfferingFilters>(NO_FILTERS);
   const [showHidden, setShowHidden] = useState(false);
   const [menu, setMenu] = useState<"options">();
   const [refreshing, setRefreshing] = useState(false);
+  const [refreshResult, setRefreshResult] = useState<string>();
   // A CLI updated behind Tau's back names its new models only when asked again.
   const refreshModels = getHostClient()?.runtimeTools;
+  function refresh() {
+    if (refreshing || !refreshModels) return;
+    setRefreshing(true);
+    setRefreshResult(undefined);
+    void refreshModels("refresh")
+      .then(({ modelCatalog }) => setRefreshResult(modelCatalog ? modelCatalogNote(modelCatalog) : "Model check complete."))
+      .catch(() => setRefreshResult("Refresh failed. Showing the last available models."))
+      .finally(() => setRefreshing(false));
+  }
+  const refreshLabel = refreshing ? "Refreshing…" : "Refresh models";
+  const refreshNote = refreshResult ? <p className="model-picker-note" role="status">{refreshResult}</p> : null;
   const [cursor, setCursor] = useState<number>();
   const [expandedLegacy, setExpandedLegacy] = useState<ReadonlySet<string>>(() => new Set());
   const [expandedAll, setExpandedAll] = useState<ReadonlySet<string>>(() => new Set());
@@ -253,7 +267,11 @@ export function ModelPicker({
       if (kind === onHand) {
         // A thread's own list is lean; the host's catalog knows price, context and billing.
         const facts = new Map(catalog?.models.map((model) => [modelKey(model), model] as const));
-        list = models.map((model) => ({ ...facts.get(modelKey(model)), ...model }));
+        list = models.map((model) => {
+          const detail = facts.get(modelKey(model));
+          if (!detail) return model;
+          return { ...detail, ...model, name: model.name === model.id ? detail.name : model.name };
+        });
       } else {
         list = catalog?.models ?? [];
       }
@@ -303,7 +321,9 @@ export function ModelPicker({
     const byFamily = new Map(entries.map((entry) => [entry.key, entry] as const));
     return (offering: Offering) => byFamily.get(modelFamily(offering.model));
   }, [entries]);
-  const views = useMemo(() => pickerViews(entries.map((entry) => entry.maker), runtimes, providerLabel, threadRuntime), [entries, runtimes, threadRuntime]);
+  const newReleases = useMemo(() => visible.filter((way) => way.isNew), [visible]);
+  const views = useMemo(() => pickerViews(entries.map((entry) => entry.maker), runtimes, providerLabel, threadRuntime, newReleases.length > 0),
+    [entries, newReleases.length, runtimes, threadRuntime]);
   const [view, setView] = useState(() => {
     const active = activeOffering ? byKey.get(activeOffering) : undefined;
     if (active) return makerView(modelMaker(active.model));
@@ -343,6 +363,7 @@ export function ModelPicker({
   };
 
   const rows = useMemo<Row[]>(() => {
+    if (asSheet) return [];
     const entryRow = (entry: ModelEntry, way?: Offering): Row => way
       ? { kind: "entry", key: way.key, entry, way, line: "runtime" }
       : { kind: "entry", key: entry.key, entry, line: "marks" };
@@ -355,6 +376,10 @@ export function ModelPicker({
     const sorted = (list: readonly ModelEntry[]) => sort === "relevance" ? [...list] : [...list].sort((a, b) => compare(a.ways[0]!, b.ways[0]!));
     if (needle) {
       return modelEntries(searchOfferings(visible, needle, sort, providerLabel, threadRuntime), activeOffering).map((entry) => entryRow(entry));
+    }
+    if (current.kind === "releases") {
+      const byRelease = offeringComparator(sort === "relevance" ? "newest" : sort);
+      return modelEntries([...newReleases].sort(byRelease), activeOffering).map((entry) => entryRow(entry));
     }
     if (current.kind === "favourites" || current.kind === "recent") {
       const keys = current.kind === "favourites" ? settings.favouriteModels : settings.recentModels;
@@ -388,16 +413,19 @@ export function ModelPicker({
     if (sort !== "relevance" || filterCount(filters) > 0) return withLegacy(scoped);
     // Pinned first: the favourites, the model in use and the ones used lately; the rest behind "Show all".
     const pinned = scoped.filter((entry) => entry.ways.some((way) => way.favourite || way.key === activeOffering || recentRank.has(way.key)));
-    const rest = scoped.filter((entry) => !pinned.includes(entry));
+    const pinnedSet = new Set(pinned);
+    const rest = scoped.filter((entry) => !pinnedSet.has(entry));
     const folds = pinned.length > 0 && rest.length > 0 && (pinned.some((entry) => entry.ways.some((way) => way.favourite)) || scoped.length > FOLD_UNPINNED);
     if (!folds) return withLegacy(scoped);
     const open = expandedAll.has(group);
+    const recent = new Set(rest.filter((entry) => entry.ways.some((way) => way.isNew)).slice(0, 3));
+    if (recent.size === rest.length) return [...pinned, ...recent].flatMap(entryRows);
     return [
-      ...pinned.flatMap(entryRows),
+      ...[...pinned, ...recent].flatMap(entryRows),
       { kind: "more", key: `more:${group}`, count: scoped.length, expanded: open },
-      ...(open ? withLegacy(rest) : []),
+      ...(open ? withLegacy(rest.filter((entry) => !recent.has(entry))) : []),
     ];
-  }, [activeOffering, byKey, current, entries, entryOf, expandedAll, expandedLegacy, filters, needle, pill, recentRank, runtimeOrder, settings.favouriteModels, settings.recentModels, sort, threadRuntime, visible]);
+  }, [activeOffering, asSheet, byKey, current, entries, entryOf, expandedAll, expandedLegacy, filters, needle, newReleases, pill, recentRank, runtimeOrder, settings.favouriteModels, settings.recentModels, sort, threadRuntime, visible]);
 
   // The cursor starts on the model in use, else on the first row.
   const initialCursor = useMemo(() => {
@@ -412,9 +440,9 @@ export function ModelPicker({
 
   // Again after the add-provider form, which a popover picker gives its place to.
   useEffect(() => {
-    if (!addProviderOpen) requestAnimationFrame(() => inputRef.current?.focus());
-  }, [addProviderOpen]);
-  useFocusTrap(surfaceRef, !addProviderOpen);
+    if (!asSheet && !addProviderOpen) requestAnimationFrame(() => inputRef.current?.focus());
+  }, [addProviderOpen, asSheet]);
+  useFocusTrap(surfaceRef, !asSheet && !addProviderOpen);
 
   const notes = useMemo(() => {
     const listed = rows.flatMap((row) => row.kind === "entry" ? row.entry.ways : []);
@@ -428,7 +456,8 @@ export function ModelPicker({
     run: () => { onOpenSettings(blocked.backend.kind, "runtime"); onClose(); },
   } : undefined;
   // A runtime whose models are not on hand: say what choosing it means.
-  const elsewhere = !needle && current.kind === "runtime" ? current : undefined;
+  const setup = needle && !rows.length ? setupForSearch(needle, runtimes) : undefined;
+  const elsewhere = !needle && current.kind === "runtime" ? current : setup;
   const elsewhereFix = elsewhere && BLOCKED.has(elsewhere.status) ? fixAction(elsewhere) : undefined;
   const newThreadAction = !draft && onNewThreadOnRuntime && elsewhere && elsewhere.backend.kind !== threadRuntime && !BLOCKED.has(elsewhere.status)
     ? { label: `New thread on ${elsewhere.backend.label}`, run: () => { onNewThreadOnRuntime(elsewhere.backend.kind); onClose(); } }
@@ -437,8 +466,17 @@ export function ModelPicker({
   // Another runtime's catalog from before its program changed says so for its way.
   const wayCatalog = highlightedWay && highlightedWay.runtime !== threadRuntime ? catalogs.get(highlightedWay.runtime) : undefined;
   const staleNote = wayCatalog?.status === "ready" && wayCatalog.catalog.status ? wayCatalog.catalog.note : undefined;
-  const wayBackend = highlightedWay ? runtimes.find((entry) => entry.backend.kind === highlightedWay.runtime)?.backend : undefined;
-  const update = wayBackend ? runtimeUpdate(wayBackend) : undefined;
+  const updateNote = (backend?: UiRuntimeBackend, missing = false) => {
+    const update = runtimeUpdate(backend);
+    return update ? <p className="model-picker-note" role="status">{missing ? "New models may require a CLI update. " : null}{update.text}{update.command ? <> {update.verb} <code>{update.command}</code>.</> : null}</p> : null;
+  };
+  // A newer tool can be relevant, but only the account can confirm access.
+  const missingUpdate = (text: string) => {
+    const requestedMaker = modelMaker({ provider: text.trim().toLowerCase(), id: text.trim() });
+    const matches = runtimes.filter(({ status, backend }) => status === "update" && backend.homeProviders?.includes(requestedMaker));
+    const entry = matches.length === 1 ? matches[0] : matches.find(({ backend }) => backend.kind === onHand);
+    return updateNote(entry?.backend, true);
+  };
 
   // A row of "Recent" brings back the level it was last used with.
   const recentLevel = (way: Offering) => current.kind === "recent" && !needle ? settings.recentLevels[way.key] : undefined;
@@ -531,6 +569,7 @@ export function ModelPicker({
     if (event.key === "Enter") {
       event.preventDefault();
       if (rows.length) activate(rows[at], event.altKey, event.shiftKey);
+      else if (needle && !elsewhere) setAddProviderOpen(true);
       else (elsewhereFix ?? newThreadAction)?.run();
     }
   };
@@ -558,6 +597,7 @@ export function ModelPicker({
   const viewLabel = (entry: ViewEntry): string => {
     if (entry.kind === "favourites") return "Favourites";
     if (entry.kind === "recent") return "Recent";
+    if (entry.kind === "releases") return "New releases";
     if (entry.kind === "maker") return providerLabel(entry.maker);
     return entry.backend.label;
   };
@@ -565,6 +605,7 @@ export function ModelPicker({
   const viewTitle = (entry: ViewEntry): string => {
     if (entry.kind === "favourites") return "Favourites · each with the way it was pinned";
     if (entry.kind === "recent") return "Recent · the last ways used";
+    if (entry.kind === "releases") return "New releases · models from the last four weeks";
     if (entry.kind === "maker") {
       const count = entries.filter((item) => item.maker === entry.maker).length;
       return `${providerLabel(entry.maker)} · ${countLabel(count)}${MAKER_ORDER.includes(entry.maker) ? "" : " of its own"}`;
@@ -594,6 +635,7 @@ export function ModelPicker({
     onFavourite: (way) => preferences.toggleFavouriteModel(way.key),
     onHide: toggleHidden,
     showLegacy: Boolean(needle),
+    showRelease: sort === "newest" || (!needle && current.kind === "releases"),
     more: (way) => {
       if (!draft && way.runtime !== threadRuntime) {
         return <b className="model-leaves" {...tooltipProps(`This thread runs with ${threadRuntimeName}; ${way.runtimeLabel} ${runtimeActions.length > 0 ? "continues in a new thread, carrying a summary" : "starts a new thread"}`)}> · new thread</b>;
@@ -602,9 +644,10 @@ export function ModelPicker({
     },
   };
   const listId = "model-picker-list";
+  const listVisible = !elsewhere && !(needle && !rows.length);
   const optionsOn = filterCount(filters) + (sort === "relevance" ? 0 : 1) + (showHidden ? 1 : 0);
 
-  const pills = pillRuntimes.length > 1 ? (
+  const pills = !asSheet && pillRuntimes.length > 1 ? (
     <div className="model-pills" role="radiogroup" aria-label={`Runs with, ${maker ? providerLabel(maker) : ""} models`}>
       <button type="button" role="radio" aria-checked={pill === undefined} className={`model-pill${pill === undefined ? " on" : ""}`} tabIndex={-1} onClick={() => choosePill(undefined)}>All</button>
       {pillRuntimes.map((backend) => (
@@ -626,7 +669,7 @@ export function ModelPicker({
     </div>
   ) : null;
 
-  const content: ReactNode = (
+  const content: ReactNode = asSheet ? null : (
     <div
       ref={surfaceRef}
       className={`model-picker-content${stacked ? " stacked" : ""}`}
@@ -638,7 +681,7 @@ export function ModelPicker({
           {views.map((entry, index) => {
             const on = !needle && entry.key === current.key;
             const blocked = entry.kind === "runtime" && BLOCKED.has(entry.status);
-            const ruled = index === 2 || (entry.kind === "runtime" && views[index - 1]?.kind !== "runtime");
+            const ruled = (entry.kind === "maker" || entry.kind === "runtime") && views[index - 1]?.kind !== entry.kind;
             return (
               <div key={entry.key} className="model-rail-slot">
                 {ruled ? <hr aria-hidden /> : null}
@@ -656,7 +699,8 @@ export function ModelPicker({
                     ? <RuntimeMark kind={entry.backend.kind} />
                     : entry.kind === "maker"
                       ? <MakerMark maker={entry.maker} />
-                      : entry.kind === "recent" ? <History size={18} className="rail-glyph recent" /> : <Star size={18} fill="currentColor" className="rail-glyph" />}
+                      : entry.kind === "releases" ? <CalendarDays size={18} className="rail-glyph" />
+                        : entry.kind === "recent" ? <History size={18} className="rail-glyph recent" /> : <Star size={18} fill="currentColor" className="rail-glyph" />}
                   {entry.kind === "runtime" ? <i className={`runtime-dot runtime-dot-${entry.status}`} aria-hidden /> : null}
                 </button>
               </div>
@@ -685,8 +729,9 @@ export function ModelPicker({
               ref={inputRef}
               value={query}
               role="combobox"
-              aria-expanded
-              aria-controls={listId}
+              aria-expanded={listVisible}
+              aria-controls={listVisible ? listId : undefined}
+              aria-describedby={listVisible ? undefined : "model-setup-description"}
               aria-activedescendant={activeRow ? `model-option-${at}` : undefined}
               aria-autocomplete="list"
               onChange={(event) => setQuery(event.target.value)}
@@ -729,10 +774,7 @@ export function ModelPicker({
                   <button role="menuitem" onClick={() => { setMenu(undefined); setAddProviderOpen(true); }}>Add model provider…</button>
                   {onOpenSettings ? <button role="menuitem" onClick={() => { onOpenSettings(highlightedWay?.runtime ?? threadRuntime, "models"); onClose(); }}>Pin models in Settings…</button> : null}
                   {refreshModels ? (
-                    <button role="menuitem" disabled={refreshing} title="Ask every runtime for its version and models again" onClick={() => {
-                      setRefreshing(true);
-                      void refreshModels("refresh").catch(() => undefined).finally(() => setRefreshing(false));
-                    }}>{refreshing ? "Refreshing…" : "Refresh models"}</button>
+                    <button role="menuitem" disabled={refreshing} title="Check the catalog and ask every runtime for its latest models" onClick={refresh}>{refreshLabel}</button>
                   ) : null}
                 </div>
               ) : null}
@@ -742,7 +784,7 @@ export function ModelPicker({
           {elsewhere ? (
             <div className="model-runtime-pane" role="region" aria-label={elsewhere.backend.label}>
               <ProviderIconStack runtimeProvider={elsewhere.backend.kind} className="runtime-pane-icon" />
-              <p>{unlistedReason(elsewhere.backend.label, catalogs.get(elsewhere.backend.kind)) ?? (elsewhere.backend.kind === threadRuntime
+              <p id="model-setup-description" role="status">{unlistedReason(elsewhere.backend.label, catalogs.get(elsewhere.backend.kind)) ?? (elsewhere.backend.kind === threadRuntime
                 ? `This thread starts on ${elsewhere.backend.label} with its default model. Its models are listed once the thread exists.`
                 : draft
                   ? `${elsewhere.backend.label} can run this thread; its models are listed once a thread runs on it.`
@@ -755,6 +797,14 @@ export function ModelPicker({
                 )) : null}
               </div>
             </div>
+          ) : needle && !rows.length ? (
+            <div className="model-runtime-pane">
+              <p id="model-setup-description" role="status">No model matches “{query}”.</p>
+              <div className="model-runtime-pane-actions">
+                {refreshModels ? <button disabled={refreshing} onClick={refresh}>{refreshLabel}</button> : null}
+                <button onClick={() => setAddProviderOpen(true)}>Add model provider…</button>
+              </div>
+            </div>
           ) : (
             <VirtualList
               id={listId}
@@ -762,11 +812,9 @@ export function ModelPicker({
               itemHeight={compact ? touchRowHeight : rowHeight}
               className="model-list"
               role="listbox"
-              ariaLabel={needle ? "Models of every provider" : `${viewLabel(current)} models`}
+              ariaLabel={needle ? "Models of every provider" : current.kind === "releases" ? "New releases" : `${viewLabel(current)} models`}
               scrollToIndex={at >= 0 ? at : undefined}
-              empty={<p className="palette-empty">{needle
-                ? `No model matches “${query}”.`
-                : current.kind === "favourites" ? "Nothing pinned yet. Pin a model with its star to keep it here with its way to run it; ⌘1–9 reach the first nine."
+              empty={<p className="palette-empty">{current.kind === "favourites" ? "Nothing pinned yet. Pin a model with its star to keep it here with its way to run it. ⌘1–9 reach the first nine."
                   : current.kind === "recent" ? "Models you choose show up here." : filterCount(filters) > 0 ? "No model passes the filters." : "No models."}</p>}
               renderItem={(row, index) => row.kind !== "entry"
                 ? <div
@@ -774,8 +822,11 @@ export function ModelPicker({
                   id={`model-option-${index}`}
                   role="option"
                   aria-selected={index === at}
-                  aria-expanded={row.expanded}
-                  aria-label={row.kind === "legacy" ? `Legacy models, ${row.count}` : row.expanded ? "Pinned only" : `Show all ${row.count}`}
+                  tabIndex={-1}
+                  onKeyDown={(event) => {
+                    if (event.key === "Enter" || event.key === " ") { event.preventDefault(); toggleFold(row); }
+                  }}
+                  aria-label={row.kind === "legacy" ? `Legacy models, ${row.count}, ${row.expanded ? "expanded" : "collapsed"}` : row.expanded ? "Pinned only" : `Show all ${row.count}`}
                   className={`model-row model-fold ${index === at ? "selected" : ""}`}
                   onClick={() => toggleFold(row)}
                 >
@@ -803,9 +854,11 @@ export function ModelPicker({
             />
           )}
           {multiSelect && chosen.length > 1 ? <p className="model-picker-note">{`${chosen.length} models chosen`}</p> : null}
+          {refreshNote}
           {staleNote ? <p className="model-picker-note" role="status">{staleNote}</p> : null}
           {notes.map((note) => <p key={note} className="model-picker-note">{note}</p>)}
-          {update ? <p className="model-picker-note" role="status">{update.text}{update.command ? <> {update.verb} <code>{update.command}</code>.</> : null}</p> : null}
+          {highlightedWay ? updateNote(runtimes.find(({ backend }) => backend.kind === highlightedWay.runtime)?.backend)
+            : needle && !rows.length && !elsewhere && !filterCount(filters) ? missingUpdate(needle) : null}
         </section>
       </div>
     </div>
@@ -823,7 +876,7 @@ export function ModelPicker({
         onProviderAdded={(newModels) => {
           setAddProviderOpen(false);
           const latest = newModels[newModels.length - 1];
-          if (latest) setView(makerView(modelMaker(latest)));
+          if (latest) { setQuery(""); setView(makerView(modelMaker(latest))); }
         }}
       />
     </Suspense>
@@ -831,7 +884,13 @@ export function ModelPicker({
 
   // A press in the form would count as outside the popover, so the form takes the popover's place.
   if (asSheet) return <MobileModelPicker
+    initialQuery={initialQuery}
+    missingUpdate={missingUpdate}
     offerings={visible}
+    newReleases={newReleases}
+    entryOf={entryOf}
+    refresh={refreshModels ? <button type="button" disabled={refreshing} onClick={refresh}>{refreshLabel}</button> : null}
+    refreshNote={refreshNote}
     activeKey={activeOffering}
     onChoose={choose}
     onFavourite={(key) => preferences.toggleFavouriteModel(key)}

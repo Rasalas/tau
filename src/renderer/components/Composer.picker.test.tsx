@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { createRef } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { HostSnapshot, UiModel, UiRuntimeCatalog } from "../../shared/contracts";
@@ -8,6 +8,7 @@ import { ComposerScopeStore } from "../../workbench/composer-scope-store";
 import { TestProviders } from "../test-support/test-providers";
 import { HostClientProvider } from "../host-client-context";
 import { createFakeHostClient } from "../test-support/fake-host-client";
+import { PreferencesStore } from "../preferences";
 import type { ComposerRuntimeChoice } from "./Composer";
 
 const luna: UiModel = { provider: "openai-codex", id: "gpt-5.6-luna", name: "GPT-5.6 Luna" };
@@ -32,7 +33,8 @@ function renderComposer(options: { runtimeChoice?: ComposerRuntimeChoice; onNewT
       { kind: "pi", models: [luna, sol], thinkingLevels: { "openai-codex/gpt-5.6-sol": ["low", "medium"] }, checkedAt: 1 },
     ],
   });
-  render(<TestProviders><HostClientProvider client={client}>
+  const preferences = new PreferencesStore();
+  render(<TestProviders preferences={preferences}><HostClientProvider client={client}>
     <Composer
       runtimeChoice={options.runtimeChoice}
       onNewThreadOnRuntime={options.onNewThreadOnRuntime}
@@ -51,7 +53,7 @@ function renderComposer(options: { runtimeChoice?: ComposerRuntimeChoice; onNewT
     />
   </HostClientProvider></TestProviders>);
   const chip = screen.getByLabelText(/^Select (runtime and )?model:/u);
-  return { onSetModel, onSetThinking, chip, textareaRef };
+  return { onSetModel, onSetThinking, chip, textareaRef, client, preferences };
 }
 
 async function openPicker(chip: HTMLElement) {
@@ -66,6 +68,33 @@ async function openPicker(chip: HTMLElement) {
 afterEach(cleanup);
 
 describe("model picker at the model chip", () => {
+  it("offers a live upgrade without changing the model until the user accepts", async () => {
+    const next = { ...luna, id: "gpt-6-luna", name: "GPT-6 Luna" };
+    const { client, onSetModel, onSetThinking, preferences } = renderComposer({ snapshot: { ...snapshot, models: [luna, next], thinkingLevels: ["low", "medium"] } });
+    act(() => client.emit({ type: "runtime-catalog", catalog: {
+      kind: "pi", models: [{ ...luna, upgrade: next.id }, next], checkedAt: 42, thinkingLevels: { "openai-codex/gpt-6-luna": ["low", "medium"] },
+    } }));
+    const button = await screen.findByRole("button", { name: "Switch to GPT-6 Luna" });
+    expect(onSetModel).not.toHaveBeenCalled();
+    expect(preferences.getSnapshot().recentModels).toEqual([]);
+    fireEvent.click(button);
+    expect(onSetModel).toHaveBeenCalledExactlyOnceWith(next.provider, next.id);
+    expect(onSetThinking).toHaveBeenCalledWith("medium");
+    expect(preferences.getSnapshot().recentModels[0]).toBe("openai-codex/gpt-6-luna");
+    expect(preferences.getSnapshot().recentLevels["openai-codex/gpt-6-luna"]).toBe("medium");
+  });
+
+  it("opens a new model for review without sending anything", async () => {
+    const { client, onSetModel } = renderComposer();
+    act(() => client.emit({ type: "runtime-catalog", catalog: {
+      kind: "pi", models: [luna, { ...sol, availableSince: Date.now() }], checkedAt: 42, thinkingLevels: {},
+    } }));
+    fireEvent.click(await screen.findByRole("button", { name: "Review GPT-5.6 Sol" }));
+    const input = await screen.findByRole("combobox", { name: "Search models" }) as HTMLInputElement;
+    expect(input.value).toBe(sol.id);
+    expect(onSetModel).not.toHaveBeenCalled();
+  });
+
   it("opens as a popover without a scrim, beside its chip", async () => {
     const { chip } = renderComposer();
     expect(chip.getAttribute("aria-expanded")).toBe("false");

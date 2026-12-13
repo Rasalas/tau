@@ -33,6 +33,19 @@ function setup(answer: (command: string, input?: unknown) => unknown) {
 }
 
 describe("Settings → Notifications → your phone", () => {
+  it("lets a phone silence completions without loading the owner's key settings", () => {
+    const invoke = vi.fn();
+    const { registry, preferences } = createKitHarness(invoke, "compact");
+    registry.activate(push);
+    const sections = registry.getSettingsSections("notifications.settings");
+    expect(sections.map((section) => section.id)).toEqual(["push.attention"]);
+    const Section = sections[0]!.Component;
+    render(<TestProviders preferences={preferences}><Section onNotify={vi.fn()} onChanged={vi.fn()} /></TestProviders>);
+    fireEvent.click(screen.getByRole("switch", { name: "Only when a thread needs me" }));
+    expect(preferences.optionValue(PUSH_EXTENSION_ID, "attention-only", false)).toBe(true);
+    expect(invoke).not.toHaveBeenCalled();
+  });
+
   it("shows what is saved without the key, the file it lives in and the devices that asked", async () => {
     setup((command) => (command === "status" ? STATUS : undefined));
     await flush();

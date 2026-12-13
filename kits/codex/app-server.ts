@@ -47,6 +47,8 @@ export interface CodexModel {
   displayName: string;
   hidden: boolean;
   isDefault: boolean;
+  upgrade?: string | null;
+  upgradeInfo?: { model: string } | null;
   defaultReasoningEffort: string;
   supportedReasoningEfforts: Array<{ reasoningEffort: string; description?: string }>;
   inputModalities?: string[];

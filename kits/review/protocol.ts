@@ -449,6 +449,10 @@ export interface PullRequestDetail {
   additions: number;
   deletions: number;
   changedFiles: number;
+  /** The repository's review decision can differ from any one review. */
+  reviewDecision?: PullRequestReviewDecision;
+  /** GitHub confirmed this viewer has read or triage access only. */
+  approvalAdvisory?: boolean;
   reviewers: PullRequestReviewer[];
   labels: PullRequestLabel[];
   checks: PullRequestCheck[];

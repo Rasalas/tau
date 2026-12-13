@@ -1,6 +1,7 @@
 import type { Api, Model, Provider } from "@earendil-works/pi-ai";
 import { readFile } from "node:fs/promises";
 import { readPersistedJson, writePersistedJson } from "./persisted-json.js";
+import { catalogText } from "./catalog-text.js";
 import { verifyReleaseSignature } from "./release-feed.js";
 
 /**
@@ -14,7 +15,7 @@ import { verifyReleaseSignature } from "./release-feed.js";
 export const MODEL_CATALOG_URL = "https://rasalas.github.io/tau/catalog/models.json";
 const MAX_BYTES = 1_000_000;
 const MAX_MODELS = 2_000;
-const DAY_MS = 24 * 60 * 60_000;
+const REFRESH_MS = 6 * 60 * 60_000;
 const FETCH_TIMEOUT_MS = 20_000;
 const FILE_VERSION = 1;
 const THINKING = ["minimal", "low", "medium", "high", "xhigh", "max"] as const;
@@ -155,7 +156,7 @@ function modelFrom(template: Model<Api>, entry: ModelCatalogEntry): Model<Api> {
     thinkingLevelMap = { ...(template.thinkingLevelMap?.off !== undefined ? { off: template.thinkingLevelMap.off } : {}) };
     for (const level of THINKING) {
       if (!taken.has(level)) thinkingLevelMap[level] = null;
-      else if (template.thinkingLevelMap?.[level] !== undefined) thinkingLevelMap[level] = template.thinkingLevelMap[level];
+      else thinkingLevelMap[level] = template.thinkingLevelMap?.[level] ?? level;
     }
   }
   const { price } = entry;
@@ -176,9 +177,11 @@ function modelFrom(template: Model<Api>, entry: ModelCatalogEntry): Model<Api> {
 /** The catalog's models for `provider` that it does not list itself, built on one of its own. */
 export function catalogModelsFor(provider: Pick<Provider, "id" | "getModels">, catalog: ModelCatalog | undefined, known: readonly Model<Api>[] = provider.getModels()): Model<Api>[] {
   if (!catalog || known.length === 0) return [];
+  const templates = new Map(known.map((model) => [model.id, model]));
   return catalog.models.flatMap((entry) => {
-    if (entry.provider !== provider.id || known.some((model) => model.id === entry.id)) return [];
-    const template = (entry.like ? known.find((model) => model.id === entry.like) : undefined) ?? known.at(-1)!;
+    if (entry.provider !== provider.id || templates.has(entry.id)) return [];
+    const template = entry.like ? templates.get(entry.like) : known.at(-1);
+    if (!template) return [];
     return [modelFrom(template, entry)];
   });
 }
@@ -192,14 +195,27 @@ const originals = new WeakMap<Provider, Provider>();
  */
 export function withModelCatalog(provider: Provider, catalog: ModelCatalog | undefined): Provider | undefined {
   const base = originals.get(provider) ?? provider;
-  if (!catalog?.models.some((entry) => entry.provider === base.id)) return undefined;
+  if (!catalog) return undefined;
+  const subset = { ...catalog, models: catalog.models.filter((entry) => entry.provider === base.id) };
+  if (!subset.models.length) return undefined;
+  // Pi asks repeatedly while composing providers. Reuse a projection until
+  // Pi changes its own list, including any models it has learned remotely.
+  let previous: readonly Model<Api>[] = [];
+  let extras: Model<Api>[] = [];
+  function additions(own: readonly Model<Api>[]) {
+    if (previous.length !== own.length || previous.some((item, index) => own[index] !== item)) {
+      previous = [...own];
+      extras = catalogModelsFor(base, subset, own);
+    }
+    return extras;
+  }
   const wrapped: Provider = {
     ...base,
     getModels: () => {
       const own = base.getModels();
-      return [...own, ...catalogModelsFor(base, catalog, own)];
+      return [...own, ...additions(own)];
     },
-    getAllModels: () => [...(base.getAllModels?.() ?? base.getModels()), ...catalogModelsFor(base, catalog)],
+    getAllModels: () => [...(base.getAllModels?.() ?? base.getModels()), ...additions(base.getModels())],
   };
   originals.set(wrapped, base);
   return wrapped;
@@ -210,9 +226,18 @@ export function withoutModelCatalog(provider: Provider): Provider {
   return originals.get(provider) ?? provider;
 }
 
-/** When a catalog model came out, by id, for the "new" marks. */
+const datesByCatalog = new WeakMap<ModelCatalog, Map<string, string>>();
+
+/** Index a signed revision once, even when several runtimes list the same models. */
 export function catalogReleaseDate(catalog: ModelCatalog | undefined, id: string): string | undefined {
-  return catalog?.models.find((entry) => entry.id === id && entry.since)?.since;
+  if (!catalog) return undefined;
+  let dates = datesByCatalog.get(catalog);
+  if (!dates) {
+    dates = new Map();
+    for (const entry of catalog.models) if (entry.since && !dates.has(entry.id)) dates.set(entry.id, entry.since);
+    datesByCatalog.set(catalog, dates);
+  }
+  return dates.get(id);
 }
 
 interface Held {
@@ -240,7 +265,7 @@ export interface SignedModelCatalogOptions {
 
 /**
  * The catalog this host uses: the last good file from disk at once, a fresh
- * one from the website at most once a day. A download without a valid
+ * one from the website at most every six hours. A download without a valid
  * signature, one that does not parse, or one with a lower revision leaves the
  * held catalog in place.
  */
@@ -250,6 +275,10 @@ export class SignedModelCatalog {
   private refreshing?: Promise<boolean>;
 
   constructor(private readonly options: SignedModelCatalogOptions) {}
+
+  private failed = false;
+  get lastCheckFailed(): boolean { return this.failed; }
+  get checkedAt(): number | undefined { return this.held?.checkedAt; }
 
   current(): ModelCatalog | undefined {
     return this.held?.catalog;
@@ -268,7 +297,7 @@ export class SignedModelCatalog {
     }, () => undefined);
   }
 
-  /** Fetches when the held one is a day old (or `force`); true when a newer revision came in. */
+  /** Fetches when the held one is six hours old (or `force`); true when a newer revision came in. */
   refresh(force = false): Promise<boolean> {
     return this.refreshing ??= this.fetchNewer(force).finally(() => { this.refreshing = undefined; });
   }
@@ -276,36 +305,38 @@ export class SignedModelCatalog {
   private async fetchNewer(force: boolean): Promise<boolean> {
     await this.load();
     const now = (this.options.now ?? Date.now)();
-    if (!force && this.held && now - this.held.checkedAt < (this.options.maxAgeMs ?? DAY_MS)) return false;
+    if (!force && this.held && now >= this.held.checkedAt && now - this.held.checkedAt < (this.options.maxAgeMs ?? REFRESH_MS)) return false;
     const url = this.options.url ?? MODEL_CATALOG_URL;
     const fetcher = this.options.fetch ?? globalThis.fetch;
     try {
-      const [text, signature] = await Promise.all([bounded(fetcher, url), bounded(fetcher, `${url}.sig`)]);
+      const [text, signature] = await Promise.all([bounded(fetcher, url, MAX_BYTES), bounded(fetcher, `${url}.sig`, 8192)]);
       const catalog = verifyModelCatalog(text, signature, this.options.keys);
       const held = this.held?.catalog;
       if (held && catalog.revision < held.revision) throw new Error(`revision ${catalog.revision} is older than the held ${held.revision}`);
       const newer = !held || catalog.revision > held.revision;
+      if (!newer && JSON.stringify(catalog) !== JSON.stringify(held)) throw new Error("model data changed without a revision increase");
+      this.failed = false;
       this.held = { catalog: newer ? catalog : held, checkedAt: now };
       if (this.options.file) {
-        const saved = newer ? { text, signature, checkedAt: now } : undefined;
-        if (saved) await writePersistedJson(this.options.file, FILE_VERSION, saved, { logger: { warn: () => undefined } }).catch(() => undefined);
+        const saved = { text, signature, checkedAt: now };
+        await writePersistedJson(this.options.file, FILE_VERSION, saved, { logger: { warn: () => undefined } }).catch(() => undefined);
       }
       if (newer) this.options.log("model-catalog.revision", `${catalog.revision}: ${catalog.models.length} models`);
       return newer;
     } catch (error) {
+      this.failed = true;
       this.options.log("model-catalog.refused", error instanceof Error ? error.message : String(error));
       return false;
     }
   }
 }
 
-async function bounded(fetcher: typeof globalThis.fetch, url: string): Promise<string> {
-  if (url.startsWith("file:")) return readFile(new URL(url), "utf8");
-  const response = await fetcher(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS), headers: { accept: "application/json, text/plain" } });
-  if (!response.ok) throw new Error(`${url} answered ${response.status}`);
-  const length = Number(response.headers.get("content-length") ?? 0);
-  if (length > MAX_BYTES) throw new Error(`${url} is larger than ${MAX_BYTES} bytes`);
-  const text = await response.text();
-  if (text.length > MAX_BYTES) throw new Error(`${url} is larger than ${MAX_BYTES} bytes`);
-  return text;
+async function bounded(fetcher: typeof globalThis.fetch, url: string, limit: number): Promise<string> {
+  if (url.startsWith("file:")) {
+    const bytes = await readFile(new URL(url));
+    if (bytes.length > limit) throw new Error("Local model catalog exceeds the size limit");
+    return bytes.toString("utf8");
+  }
+  const response = await fetcher(url, { signal: AbortSignal.timeout(FETCH_TIMEOUT_MS), redirect: "error", headers: { accept: "application/json, text/plain" } });
+  return catalogText(response, limit);
 }

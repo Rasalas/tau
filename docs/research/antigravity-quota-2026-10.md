@@ -1,5 +1,7 @@
 # Antigravity-Quota auslesen: CodexBar, T3 Code und das Bannrisiko
 
+> **Historischer Stand vom Oktober 2026.** Google dokumentiert mittlerweile `agy usage --json` und erlaubt die unveränderte CLI über ACP. Maßgeblich für Tau ist der [Abgleich vom 12. Dezember](t3-parity-implementation-2026-12-12.md).
+
 Recherchiert am 11. Oktober 2026 für `.scratch/t3-weekly-2026-10-11/issues/W18-antigravity-quota-research.md`. Frage: Wie lesen CodexBar und vergleichbare Tools die Limits eines Antigravity-/Gemini-Abos, und welcher Weg riskiert bei Google am wenigsten einen Bann? Geprüft wurden der Quellcode (CodexBar `7c08c0a`, T3 Code `716357cbba`, ccusage, AntigravityQuota), Googles Dokumentation und Nutzungsbedingungen sowie das Google-AI-Developers-Forum. Es ging keine Anfrage mit einem echten Token an Google, und kein fremder Code wurde ausgeführt.
 
 ## Kurzfassung

@@ -6,6 +6,7 @@ import { getAgentDir, SessionManager, type FileEntry, type SessionHeader, type S
 import { SessionModelCollector, type SessionModel } from "./session-model-provider.js";
 import { type SessionFileStamp } from "./session-usage.js";
 
+import { parseSkillEnvelope } from "../shared/skill-envelope.js";
 import { visibleTitleText } from "./host-text.js";
 import { readPersistedJson, writePersistedJson, type PersistedJsonLogger } from "./persisted-json.js";
 
@@ -70,7 +71,8 @@ async function readInfo(path: string, stamp: SessionFileStamp): Promise<{ info: 
         if (typeof message.content === "string") firstMessage = message.content;
         else if (Array.isArray(message.content)) firstMessage = message.content
           .filter((part) => part?.type === "text" && typeof part.text === "string")
-          .map((part) => part.text).join(" ");
+          .map((part) => part.text).join("\n");
+        firstMessage = titleSource(firstMessage);
       }
     }
   } catch { return undefined; }
@@ -82,7 +84,7 @@ async function readInfo(path: string, stamp: SessionFileStamp): Promise<{ info: 
   return { model: collector.model(), info: {
     path, id: header.id, cwd: typeof header.cwd === "string" ? header.cwd : "",
     name, parentSessionPath: header.parentSession, created, modified, messageCount,
-    firstMessage: titleSource(firstMessage) || "(no messages)", allMessagesText: "",
+    firstMessage: firstMessage || "(no messages)", allMessagesText: "",
   } };
 }
 
@@ -91,7 +93,11 @@ async function readInfo(path: string, stamp: SessionFileStamp): Promise<{ info: 
  * whitespace collapsed, of which `firstSentence` keeps at most 96 characters.
  */
 function titleSource(text: string): string {
-  return visibleTitleText(text).replace(/\s+/gu, " ").trim().slice(0, TITLE_SOURCE_CHARS);
+  // Pi may have expanded one or more skills before the actual request.
+  // Discard the body and local paths before retaining even the first 200 characters.
+  const expanded = parseSkillEnvelope(text);
+  const prompt = expanded ? expanded.userMessage.trim() || `/skill:${expanded.name}` : text;
+  return visibleTitleText(prompt).replace(/\s+/gu, " ").trim().slice(0, TITLE_SOURCE_CHARS);
 }
 
 /** A stat-only recovery scan; a changed file alone pays for reading its entries. */
@@ -107,7 +113,7 @@ export class SessionInfoIndex {
 
   private restore(): Promise<void> {
     return this.restored ??= (this.options.file ? readPersistedJson(this.options.file, {
-      expectedVersion: 1, decode: (raw, version) => version === 1 ? decodeInfoCache(raw) : undefined,
+      expectedVersion: 2, decode: (raw, version) => version === 1 || version === 2 ? decodeInfoCache(raw, version) : undefined,
       ...(this.options.logger ? { logger: this.options.logger } : {}),
     }).then((read) => { for (const entry of read?.data ?? []) this.cache.set(entry.info!.path, entry); }, () => undefined) : Promise.resolve());
   }
@@ -123,7 +129,7 @@ export class SessionInfoIndex {
     await this.saving;
     if (!this.dirty || !this.options.file) return;
     this.dirty = false;
-    this.saving = writePersistedJson(this.options.file, 1, { entries: [...this.cache.values()] }, {
+    this.saving = writePersistedJson(this.options.file, 2, { entries: [...this.cache.values()] }, {
       compact: true, ...(this.options.logger ? { logger: this.options.logger } : {}),
     }).catch(() => { this.dirty = true; });
     await this.saving;
@@ -197,7 +203,7 @@ export class SessionInfoIndex {
   }
 }
 
-function decodeInfoCache(raw: unknown): CachedInfo[] | undefined {
+function decodeInfoCache(raw: unknown, version: number): CachedInfo[] | undefined {
   const entries = (raw as { entries?: unknown } | null)?.entries;
   if (!Array.isArray(entries)) return undefined;
   return entries.flatMap((value): CachedInfo[] => {
@@ -206,6 +212,8 @@ function decodeInfoCache(raw: unknown): CachedInfo[] | undefined {
     if (!stamp || ![stamp.size, stamp.mtimeMs, stamp.ctimeMs, stamp.dev, stamp.ino].every((part) => typeof part === "number" && Number.isFinite(part))) return [];
     if (!info || typeof info.path !== "string" || typeof info.id !== "string" || typeof info.cwd !== "string" || typeof info.firstMessage !== "string" || !Number.isSafeInteger(info.messageCount) || info.messageCount < 0) return [];
     if (info.name !== undefined && typeof info.name !== "string" || info.parentSessionPath !== undefined && typeof info.parentSessionPath !== "string") return [];
+    // Only the old placeholders need a new read. Unrelated sessions keep their stamps.
+    if (version === 1 && info.firstMessage === "Skill invocation") return [];
     const created = new Date(info.created);
     const modified = new Date(info.modified);
     if (!Number.isFinite(created.getTime()) || !Number.isFinite(modified.getTime())) return [];

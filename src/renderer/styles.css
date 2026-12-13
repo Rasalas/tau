@@ -1466,6 +1466,9 @@ button.md-thread-link:hover { border-color: var(--line-strong); color: var(--aci
   background: transparent; color: var(--acid-text); font: 600 var(--text-sm) var(--sans); cursor: pointer;
 }
 .composer-adjusted > button:hover { background: var(--hover); }
+.model-notice > span { overflow-wrap: anywhere; }
+.model-notice > span strong { color: var(--ink); }
+.model-notice > button:last-child { color: var(--muted); }
 .composer-menu-trigger { padding: 4px 6px; color: var(--muted); }
 .popover.composer-overflow { padding: 6px; }
 .composer-menu { display: flex; flex-direction: column; gap: 2px; min-width: 260px; max-width: 340px; }
@@ -1630,7 +1633,7 @@ body.resizing-row, body.resizing-row * { cursor: row-resize !important; user-sel
 }
 .confirm-dialog :where(h2) { margin: 0; font: 600 16px var(--sans); letter-spacing: -.01em; }
 .confirm-dialog :where(header) { display: flex; flex-direction: column; gap: 10px; }
-.confirm-dialog :where(p) { margin: 0; color: var(--ink-3); font: var(--text-sm)/1.5 var(--sans); }
+.confirm-dialog :where(p) { margin: 0; overflow-wrap: anywhere; color: var(--ink-3); font: var(--text-sm)/1.5 var(--sans); }
 .confirm-dialog :where([type="checkbox"]) { width: 14px; height: 14px; margin: 0; accent-color: var(--acid); }
 .confirm-dialog :where(input:not([type="checkbox"], [type="radio"], [type="file"]), select) { padding: 8px 10px; border: 0; border-radius: 8px; background: var(--field); color: var(--ink); font: var(--text-md) var(--sans); outline: none; }
 .confirm-dialog :where(input, select):focus-visible { box-shadow: inset 0 0 0 1.5px var(--acid); }

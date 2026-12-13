@@ -79,6 +79,19 @@ describe("parseModelCatalog", () => {
 });
 
 describe("SignedModelCatalog", () => {
+  it("bounds chunked responses before parsing or trusting a signature", async () => {
+    const cancel = vi.fn();
+    const response = new Response(new ReadableStream({
+      pull(controller) { controller.enqueue(new Uint8Array(16_384)); },
+      cancel,
+    }));
+    const log = vi.fn();
+    const catalog = new SignedModelCatalog({ keys: [], url: CATALOG_URL, log, fetch: async (url) => String(url).endsWith(".sig") ? response : new Response("{}") });
+    expect(await catalog.refresh()).toBe(false);
+    expect(cancel).toHaveBeenCalledTimes(1);
+    expect(log).toHaveBeenCalledWith("model-catalog.refused", expect.stringContaining("size limit"));
+  });
+
   it("takes a signed catalog, keeps it on disk and reads it back offline", async () => {
     const keys = signer();
     const directory = await scratch();
@@ -103,7 +116,7 @@ describe("SignedModelCatalog", () => {
     const held = new SignedModelCatalog({ keys: [keys.publicKey], url: CATALOG_URL, fetch: server({ [CATALOG_URL]: newer, [`${CATALOG_URL}.sig`]: keys.sign(newer) }), log });
     await held.refresh();
     const tampered = catalogText(6).replace("GPT-6.1 Sol", "GPT-6.1 Sol (free)");
-    for (const [text, signature] of [[tampered, keys.sign(catalogText(6))], [catalogText(7), stranger.sign(catalogText(7))], [catalogText(4), keys.sign(catalogText(4))]] as const) {
+    for (const [text, signature] of [[tampered, keys.sign(catalogText(6))], [catalogText(7), stranger.sign(catalogText(7))], [catalogText(4), keys.sign(catalogText(4))], [catalogText(5, []), keys.sign(catalogText(5, []))]] as const) {
       const other = new SignedModelCatalog({ keys: [keys.publicKey], url: CATALOG_URL, fetch: server({ [CATALOG_URL]: text, [`${CATALOG_URL}.sig`]: signature }), log });
       Object.assign(other, { held: { catalog: held.current(), checkedAt: 0 } });
       await expect(other.refresh(true)).resolves.toBe(false);
@@ -141,6 +154,7 @@ describe("the catalog in Pi", () => {
     const runtime = await ModelRuntime.create({ credentials: new InMemoryCredentialStore(), modelsPath: null, refreshOnCreate: false });
     const codex = runtime.getProvider("openai-codex")!;
     const added = catalogModelsFor(codex, catalog);
+    expect(catalogModelsFor(codex, { ...catalog, models: [{ ...futureModel, like: "unknown" }] })).toEqual([]);
     expect(added.map((model) => model.id)).toEqual([futureModel.id]);
     const astra = codex.getModels().find((model) => model.id === "gpt-6-astra")!;
     expect(added[0]).toMatchObject({ api: astra.api, baseUrl: astra.baseUrl, name: futureModel.name, contextWindow: 400_000, maxTokens: astra.maxTokens, cost: { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 0 } });

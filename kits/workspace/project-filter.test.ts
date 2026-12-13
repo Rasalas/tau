@@ -3,7 +3,7 @@ import { createMemoryStorage, PreferencesStore, setClientStorage } from "../../s
 import type { WorkbenchActions } from "tau";
 import { createWorkspaceHostClient } from "./protocol.js";
 import { WorkspaceStore } from "./store.js";
-import { NO_PROJECT, PROJECT_FILTER_KEY, matchingGroup, projectFilterIncludes, readProjectFilter } from "./project-filter.js";
+import { NO_PROJECT, PROJECT_FILTER_KEY, matchingGroup, projectMatcher, readProjectFilter } from "./project-filter.js";
 
 const projects = [
   { name: "app", path: "/repos/app", workspaceId: "ws1_local_app", lastOpenedAt: 1 },
@@ -15,21 +15,29 @@ afterEach(() => setClientStorage(undefined));
 describe("project selections", () => {
   it("keeps identities apart even with the same name and path on another machine", () => {
     const selected = ["ws1_local_app"];
-    expect(projectFilterIncludes(selected, thread, projects)).toBe(true);
-    expect(projectFilterIncludes(selected, { ...thread, workspaceId: "ws1_remote_app" }, projects)).toBe(false);
-    expect(projectFilterIncludes(selected, { ...thread, workspaceId: "ws1_other_app", projectPath: "/other/app" }, projects)).toBe(false);
+    expect(projectMatcher(selected, projects)(thread)).toBe(true);
+    expect(projectMatcher(selected, projects)({ ...thread, workspaceId: "ws1_remote_app" })).toBe(false);
+    expect(projectMatcher(selected, projects)({ ...thread, workspaceId: "ws1_other_app", projectPath: "/other/app" })).toBe(false);
+  });
+
+  it("resolves a saved path once for all threads and retains worktree and remote boundaries", () => {
+    const matches = projectMatcher(["/repos/app"], projects);
+    expect(matches(thread)).toBe(true);
+    expect(matches({ ...thread, workspaceId: "ws1_remote_app" })).toBe(false);
+    expect(matches({ projectPath: "/repos/app/worktrees/one", projectName: "app" })).toBe(true);
+    expect(matches({ ...thread, projectless: true })).toBe(false);
   });
 
   it("recognizes legacy worktree paths but classifies private workspaces explicitly", () => {
-    expect(projectFilterIncludes(["ws1_local_app"], { projectName: "app", projectPath: "/repos/app/worktrees/fix" }, projects)).toBe(true);
-    expect(projectFilterIncludes([NO_PROJECT], { ...thread, projectless: true }, projects)).toBe(true);
-    expect(projectFilterIncludes([NO_PROJECT], { projectName: "unknown", projectPath: "/unlisted" }, projects)).toBe(false);
-    expect(projectFilterIncludes(["ws1_local_app"], { ...thread, projectless: true }, projects)).toBe(false);
+    expect(projectMatcher(["ws1_local_app"], projects)({ projectName: "app", projectPath: "/repos/app/worktrees/fix" })).toBe(true);
+    expect(projectMatcher([NO_PROJECT], projects)({ ...thread, projectless: true })).toBe(true);
+    expect(projectMatcher([NO_PROJECT], projects)({ projectName: "unknown", projectPath: "/unlisted" })).toBe(false);
+    expect(projectMatcher(["ws1_local_app"], projects)({ ...thread, projectless: true })).toBe(false);
   });
 
   it("distinguishes all projects from an explicitly empty selection and recognizes groups after a rename", () => {
-    expect(projectFilterIncludes(undefined, thread, projects)).toBe(true);
-    expect(projectFilterIncludes([], thread, projects)).toBe(false);
+    expect(projectMatcher(undefined, projects)(thread)).toBe(true);
+    expect(projectMatcher([], projects)(thread)).toBe(false);
     const groups = [{ id: "product", name: "Product", projects: ["ws1_local_app", NO_PROJECT] }];
     expect(matchingGroup([NO_PROJECT, "ws1_local_app"], groups, [{ ...projects[0]!, name: "new name" }])?.id).toBe("product");
   });

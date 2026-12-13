@@ -17,16 +17,26 @@ export function selectedProjects(filter: RailProjectFilter, projects: readonly U
 }
 
 type ProjectThread = Pick<UiSession, "projectPath" | "projectName" | "workspaceId" | "projectless">;
-export function projectFilterIncludes(filter: RailProjectFilter, thread: ProjectThread, projects: readonly UiProject[]): boolean {
-  if (filter === undefined) return true;
-  if (typeof filter === "string") return thread.projectName === filter;
-  if (thread.projectless) return filter.includes(NO_PROJECT);
-  if (thread.workspaceId && filter.includes(thread.workspaceId)) return true;
-  // An id from another machine must never match this machine's same-named project.
-  const project = thread.workspaceId
-    ? projects.find((candidate) => candidate.workspaceId === thread.workspaceId)
-    : findProjectForSession(projects, thread);
-  return project !== undefined && (filter.includes(projectId(project)) || filter.includes(project.path));
+/** Resolve path aliases once for the whole rail. Remote workspace IDs never fall back to a local name. */
+export function projectMatcher(filter: RailProjectFilter, projects: readonly UiProject[]): (thread: ProjectThread) => boolean {
+  if (filter === undefined) return () => true;
+  if (typeof filter === "string") return (thread) => thread.projectName === filter;
+  const selected = new Set(filter);
+  if (!selected.size) return () => false;
+  const paths = new Set<string>();
+  for (const project of projects) {
+    if (selected.has(projectId(project)) || selected.has(project.path)) {
+      paths.add(project.path);
+      if (project.workspaceId) selected.add(project.workspaceId);
+    }
+  }
+  return (thread) => {
+    if (thread.projectless) return selected.has(NO_PROJECT);
+    if (thread.workspaceId) return selected.has(thread.workspaceId);
+    if (paths.has(thread.projectPath)) return true;
+    const project = findProjectForSession(projects, thread);
+    return project !== undefined && selected.has(projectId(project));
+  };
 }
 
 export function matchingGroup(filter: RailProjectFilter, groups: readonly SavedProjectGroup[], projects: readonly UiProject[]): SavedProjectGroup | undefined {

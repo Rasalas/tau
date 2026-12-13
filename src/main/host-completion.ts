@@ -4,7 +4,7 @@ import type { UiModel } from "../shared/contracts.js";
 import type { HostThread } from "./host-extensions.js";
 import { modelAttribution } from "./model-attribution.js";
 import { completeText } from "./model-completion.js";
-import { modelLogin } from "./model-login.js";
+import { blockedPiLogin, modelLogin } from "./model-login.js";
 import type { PiModelData } from "./model-price-book.js";
 import { createPiModelRuntime } from "./pi-model-runtime.js";
 import { requireCapability, type CompletionRequest, type ThreadRuntimeBackend } from "./runtime-types.js";
@@ -53,7 +53,7 @@ export class HostCompletions {
   async models(): Promise<UiModel[]> {
     const runtime = await this.runtime();
     const defaultModel = this.resolve(runtime, undefined);
-    const offers = (await runtime.getAvailable()).map((model): UiModel => ({
+    const offers = (await runtime.getAvailable()).filter((model) => !blockedPiLogin(runtime, model.provider)).map((model): UiModel => ({
       provider: model.provider,
       id: model.id,
       name: model.name ?? model.id,
@@ -73,10 +73,10 @@ export class HostCompletions {
     const runtime = await this.runtime();
     const defaultModel = this.resolve(runtime, undefined);
     return {
-      available: await runtime.getAvailable(),
+      available: (await runtime.getAvailable()).filter((model) => !blockedPiLogin(runtime, model.provider)),
       known: () => runtime.getModels(),
       subscription: (provider) => modelLogin(runtime, provider) === "subscription",
-      ...(defaultModel ? { defaultModel } : {}),
+      ...(defaultModel && !blockedPiLogin(runtime, defaultModel.provider) ? { defaultModel } : {}),
     };
   }
 

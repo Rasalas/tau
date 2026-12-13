@@ -1,4 +1,4 @@
-import { PREVIEW_INPUT_KEYS, type PreviewInput, type PreviewInputKey } from "./protocol.js";
+import { PREVIEW_INPUT_KEYS, type FieldBounds, type PreviewInput, type PreviewInputKey } from "./protocol.js";
 
 /** Input as the page takes it: points in its CSS pixels. */
 export type PreviewPageInput =
@@ -110,6 +110,26 @@ export function cdpInputCommands(input: PreviewPageInput, options: { touch?: boo
       ];
     }
   }
+}
+
+/** Isolated world. Send only visible bounds, never a field name, type or value. */
+export function previewFieldBounds(): FieldBounds[] {
+  const targets = document.querySelectorAll<HTMLElement>("input,textarea,[contenteditable]");
+  const fields: FieldBounds[] = [];
+  for (let i = 0; i < Math.min(targets.length, 256) && fields.length < 48; i++) {
+    const node = targets[i]!;
+    if (node instanceof HTMLInputElement || node instanceof HTMLTextAreaElement) {
+      if (node.readOnly || node.matches(":disabled")) continue;
+      if (node instanceof HTMLInputElement && !["text", "email", "search", "tel", "url", "number", "password"].includes(node.type)) continue;
+    } else if (!node.isContentEditable) continue;
+    if (node.inputMode === "none") continue;
+    const rect = node.getBoundingClientRect();
+    const l = Math.max(0, rect.left), r = Math.min(innerWidth, rect.right);
+    const t = Math.max(0, rect.top), b = Math.min(innerHeight, rect.bottom);
+    if (r <= l || b <= t || !node.contains(document.elementFromPoint((l + r) / 2, (t + b) / 2))) continue;
+    fields.push([l / innerWidth, t / innerHeight, r / innerWidth, b / innerHeight]);
+  }
+  return fields;
 }
 
 /**

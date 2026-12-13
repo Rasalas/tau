@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
+import type { FieldBounds } from "./protocol.js";
 
 /** One answer of a frame source: a picture, the same one as before, or nothing to show. */
 export type LiveFrameAnswer =
-  | { id: string; data: string; width: number; height: number; mimeType?: string }
+  | { id: string; data: string; width: number; height: number; mimeType?: string; fields?: FieldBounds[] }
   | { id: string; unchanged: true }
   | null;
 
@@ -10,6 +11,7 @@ export type LiveFrameAnswer =
 export type LiveFrameSource = (maxWidth: number, since: string | undefined) => Promise<LiveFrameAnswer>;
 
 export interface LivePicture {
+  fields?: FieldBounds[];
   id: string;
   url: string;
   width: number;
@@ -140,7 +142,8 @@ export function useLiveFrames(source: LiveFrameSource | undefined, element: RefO
       const got = Boolean(answer && "data" in answer);
       if (answer && "data" in answer) {
         since = answer.id;
-        setPicture({ id: answer.id, url: `data:${answer.mimeType ?? "image/jpeg"};base64,${answer.data}`, width: answer.width, height: answer.height });
+        setPicture({ id: answer.id, url: `data:${answer.mimeType ?? "image/jpeg"};base64,${answer.data}`, width: answer.width, height: answer.height,
+          ...(answer.fields ? { fields: answer.fields } : {}) });
       } else if (!answer) {
         since = undefined;
         setPicture(undefined);

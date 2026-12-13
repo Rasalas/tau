@@ -45,7 +45,7 @@ import { useRowAge } from "./row-age.js";
 import { useWorkspaceStore } from "./store-context.js";
 import { SidebarFooter } from "./sidebar-footer.js";
 import { ProjectFilterMenu, RailProjectControls } from "./project-filter-menu.js";
-import { NO_PROJECT, projectFilterIncludes, projectFilterLabel, projectId, type RailProjectFilter } from "./project-filter.js";
+import { NO_PROJECT, projectMatcher, projectFilterLabel, projectId, type RailProjectFilter } from "./project-filter.js";
 import { createRailMotion, type RailPlace } from "./rail-motion.js";
 import { GROUPS_OPEN_KEY, railKeyDestination, railNavigationId, readRailGroupsOpen, useRailNavigation, type RailNavigationRow } from "./rail-navigation.js";
 import { readShelvesOpen, SHELF_PAGE, shelfFirstPage, shelfHeading, shelfIsOpen, shelfRows as rowsOfShelf, writeShelvesOpen, type ShelvesOpen } from "./rail-shelves.js";
@@ -144,7 +144,7 @@ export function NewProjectSource({ actions, onBack, onDone }: ProjectSourceProps
   return <form className="clone-project-form" onSubmit={(event) => { event.preventDefault(); void submit(Boolean(base)); }}>
     <header className="project-modal-bar">
       <button type="button" className="project-modal-bar-glyph" onClick={onBack} aria-label="Back to project sources"><ArrowLeft size={15} /></button>
-      <input autoFocus value={name} onChange={(event) => setName(event.target.value)} placeholder="Project name" aria-label="Project name" disabled={busy} />
+      <input autoFocus dir="auto" value={name} onChange={(event) => setName(event.target.value)} placeholder="Project name" aria-label="Project name" disabled={busy} />
       <button type="submit" className="project-modal-bar-action" disabled={!ready}>{busy ? "Creating…" : base ? "Create" : "Continue"}</button>
     </header>
     <div className="project-picker-heading"><span>Create in</span></div>
@@ -376,9 +376,8 @@ const ConnectedThreadRow = memo(function ConnectedThreadRow({
  * thread the host already lists is that thread's row now.
  */
 export function railDrafts(drafts: readonly DraftThread[], filter: { project?: RailProjectFilter; projects?: readonly UiProject[]; listed?: ReadonlySet<string> }): DraftThread[] {
-  return drafts.filter((draft) =>
-    !(draft.sessionId && filter.listed?.has(draft.sessionId)) &&
-    projectFilterIncludes(filter.project, draft, filter.projects ?? []));
+  const matches = projectMatcher(filter.project, filter.projects ?? []);
+  return drafts.filter((draft) => !(draft.sessionId && filter.listed?.has(draft.sessionId)) && matches(draft));
 }
 
 const DraftRailRow = memo(function DraftRailRow({ draft, onOpen }: { draft: DraftThread; onOpen(draftId: string): void }) {
@@ -653,12 +652,13 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({ actions }: Side
   }), [activityState]);
   const liveKey = `${activityState.runningThreadIds.join()}|${activityState.waitingThreadIds.join()}`;
 
+  const matchesProject = useMemo(() => projectMatcher(projectFilter, projects), [projectFilter, projects]);
   const matching = useMemo(() => sortThreads(
     visibleThreads(threads, lineage.parents, (id) => activity.running.has(id) || activity.waiting.has(id))
-      .filter((session) => projectFilterIncludes(projectFilter, session, projects)),
+      .filter(matchesProject),
   // `liveKey` stands for the two sets the filter reads.
   // oxlint-disable-next-line react-hooks/exhaustive-deps
-  ), [threads, lineage.parents, liveKey, projectFilter, projects]);
+  ), [threads, lineage.parents, liveKey, matchesProject]);
   const sections = useMemo(
     () => organizer
       ? organizer.sections(matching, {
@@ -678,11 +678,11 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({ actions }: Side
     for (const thread of externalThreads) {
       const { session } = thread;
       if (session.parentThreadId) continue;
-      if (!projectFilterIncludes(projectFilter, session, projects)) continue;
+      if (!matchesProject(session)) continue;
       byKey.set(thread.key, thread);
     }
     return byKey;
-  }, [externalThreads, projectFilter, projects]);
+  }, [externalThreads, matchesProject]);
   const mainIndex = Math.max(0, sections.findIndex((section) => !section.label));
   const ownMain = sections[mainIndex] ?? { id: "active", threads: [] };
   // A thread settled on its machine goes on the settled shelf, where there is one.
@@ -1019,7 +1019,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({ actions }: Side
             const counts = new Map<string, number>([["all", 0]]);
             for (const session of visibleThreads(threadStore.getSnapshot().threads, registry.getThreadLineage().parents)) {
               counts.set("all", (counts.get("all") ?? 0) + 1);
-              const project = session.projectless ? undefined : findProjectForSession(projects, session);
+              const project = session.projectless || session.workspaceId ? undefined : findProjectForSession(projects, session);
               const id = session.projectless ? NO_PROJECT : session.workspaceId ?? (project ? projectId(project) : undefined);
               if (id) counts.set(id, (counts.get(id) ?? 0) + 1);
             }
@@ -1139,7 +1139,7 @@ export const WorkspaceSidebar = memo(function WorkspaceSidebar({ actions }: Side
                     <button type="button" className="thread-group-toggle" data-navigation-target data-rail-group={row.id}
                       tabIndex={cursorId === row.id ? 0 : -1} aria-expanded={row.expanded}
                       onClick={() => toggleGroup(row.id, !row.expanded)}>
-                      <span>{row.label} · {row.count}</span><i /><b><ChevronDown size={12} aria-hidden="true" /></b>
+                      <span><bdi>{row.label}</bdi> · {row.count}</span><i /><b><ChevronDown size={12} aria-hidden="true" /></b>
                     </button>
                     {/* The project header's "+": a new thread in this project, whatever is on screen. */}
                     {row.project && !readOnlyDevice ? <button

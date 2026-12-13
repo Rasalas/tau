@@ -194,8 +194,9 @@ export interface LimitSource {
   label: string;
 }
 
-/** Asked for limits. Antigravity's agent reports none. */
+/** Antigravity reports limits only after the user opts in on its runtime card. */
 export const LIMIT_SOURCES: readonly LimitSource[] = [
+  { extensionId: "tau.antigravity", label: "Antigravity" },
   { extensionId: "tau.pi-limits", label: "Pi" },
   { extensionId: "tau.claude-code", label: "Claude Code" },
   { extensionId: "tau.codex", label: "Codex" },

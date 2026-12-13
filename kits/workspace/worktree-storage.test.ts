@@ -55,6 +55,45 @@ async function fixture(request?: WorktreeStorageOptions["request"], overrides: P
 const listed = (repo: string) => git(repo, "worktree", "list", "--porcelain");
 
 describe("worktree storage", () => {
+  it("keeps a clean-looking worktree with files inside an uninitialized gitlink", async () => {
+    const { repo, storage, tauWorktree } = await fixture();
+    const id = git(repo, "rev-parse", "HEAD").trim();
+    git(repo, "update-index", "--add", "--cacheinfo", "160000," + id + ",vendor/lib");
+    git(repo, "commit", "-qm", "link");
+    const path = await tauWorktree("nested-files");
+    await storage.setPolicy({ rules: { unchanged: true } });
+    expect((await storage.report({ sizes: false })).worktrees[0]?.verdict.remove).toBe(true);
+    await mkdir(join(path, "vendor/lib"), { recursive: true });
+    await writeFile(join(path, "vendor/lib/notes"), "keep me");
+    expect(git(path, "status", "--porcelain")).toBe("");
+    expect(await storage.sweep([path])).toMatchObject({ removed: [], kept: [{ blockers: ["submodule-files"] }] });
+    await expect(storage.previewRemoval(repo, path)).rejects.toThrow(/submodule files/u);
+    await expect(storage.removeByHand(path, true)).rejects.toThrow(/submodule files/u);
+    expect(await readFile(join(path, "vendor/lib/notes"), "utf8")).toBe("keep me");
+  });
+
+  it("preserves a paused merge's autostash even though the working tree is clean", async () => {
+    const { repo, storage, tauWorktree } = await fixture();
+    const path = await tauWorktree("stashed");
+    git(repo, "commit", "-qm", "topic", "--allow-empty");
+    await writeFile(join(path, ".gitignore"), "private edit\n");
+    git(path, "merge", "--autostash", "--no-ff", "--no-commit", "main");
+    expect(git(path, "status", "--porcelain")).toBe("");
+    await storage.setPolicy({ rules: { unchanged: true } });
+    expect(await storage.sweep([path])).toMatchObject({ removed: [], kept: [{ blockers: ["git-operation"] }] });
+    await expect(storage.removeByHand(path, true)).rejects.toThrow(/Git operation/u);
+    git(path, "merge", "--abort");
+    expect(await readFile(join(path, ".gitignore"), "utf8")).toBe("private edit\n");
+  });
+
+  it("keeps the sequencer when a Git operation has paused on a clean worktree", async () => {
+    const { storage, tauWorktree } = await fixture();
+    const path = await tauWorktree("paused");
+    await mkdir(join(git(path, "rev-parse", "--absolute-git-dir").trim(), "sequencer"));
+    await storage.setPolicy({ rules: { unchanged: true } });
+    expect(await storage.sweep([path])).toMatchObject({ removed: [], kept: [{ blockers: ["git-operation"] }] });
+  });
+
   it("inspects recorded and orphaned worktrees with quoted paths and keeps their dirty files", async () => {
     const { repo, root, storage } = await fixture(undefined, { now: () => Date.now() + 2 * 60 * 60_000 });
     const parent = join(root, "worktrees", "repo");

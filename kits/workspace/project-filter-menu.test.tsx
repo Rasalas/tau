@@ -22,6 +22,7 @@ describe("project filter menu", () => {
   it("keeps normal project and saved-group choices free of checkboxes", () => {
     const { change, close } = menu(groups[0]!.projects);
     expect(screen.queryByRole("checkbox")).toBeNull();
+    expect(screen.getByText("Website", { selector: "strong" }).getAttribute("dir")).toBe("auto");
     fireEvent.click(screen.getByRole("option", { name: "Website" }));
     expect(change).toHaveBeenLastCalledWith(["ws1_site"]);
     expect(close).toHaveBeenCalledOnce();

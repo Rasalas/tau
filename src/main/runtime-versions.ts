@@ -42,7 +42,6 @@ export class RuntimeVersions {
   recheck(kind: ThreadBackendKind): Promise<void> {
     const provider = [...this.options.providers()].find((candidate) => candidate.kind === kind);
     if (!provider?.version) return Promise.resolve();
-    this.asked.set(kind, { at: (this.options.now ?? Date.now)(), provider });
     return this.ask(provider);
   }
 
@@ -52,13 +51,14 @@ export class RuntimeVersions {
     for (const provider of this.options.providers()) {
       if (!provider.version || this.options.inUse?.(provider.kind) === false) continue;
       const asked = this.asked.get(provider.kind);
-      if (asked?.provider === provider && now - asked.at < (this.options.maxAgeMs ?? DAY_MS)) continue;
-      this.asked.set(provider.kind, { at: now, provider });
-      void this.ask(provider);
+      if (asked?.provider === provider && now >= asked.at && now - asked.at < (this.options.maxAgeMs ?? DAY_MS)) continue;
+      void this.ask(provider, now);
     }
   }
 
-  private async ask(provider: HostRuntimeBackendProvider): Promise<void> {
+  private async ask(provider: HostRuntimeBackendProvider, at = (this.options.now ?? Date.now)()): Promise<void> {
+    const request = { at, provider };
+    this.asked.set(provider.kind, request);
     let version: RuntimeToolVersion | undefined;
     try {
       version = await provider.version!();
@@ -66,6 +66,8 @@ export class RuntimeVersions {
       this.options.log("runtime-version.failed", `${provider.kind}: ${error instanceof Error ? error.message : String(error)}`);
       return;
     }
+    // A manual refresh or a replaced account can finish before its predecessor.
+    if (this.asked.get(provider.kind) !== request) return;
     if (version?.latest !== undefined && runtimeUpdatesOff(this.options.env)) {
       const { latest: _latest, ...rest } = version;
       version = rest;
@@ -73,6 +75,7 @@ export class RuntimeVersions {
     const previous = this.known.get(provider.kind);
     if (JSON.stringify(previous) === JSON.stringify(version)) return;
     await this.options.prepare?.(provider.kind).catch(() => undefined);
+    if (this.asked.get(provider.kind) !== request) return;
     if (version) this.known.set(provider.kind, { ...version });
     else this.known.delete(provider.kind);
     this.options.onChange();

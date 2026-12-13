@@ -26,6 +26,7 @@ export interface RowCell {
   onHide(entry: ModelEntry): void;
   /** Search lists legacy models flat, tagged. */
   showLegacy: boolean;
+  showRelease?: boolean;
   /** What the highlighted row adds to its second line: a plan's rest, or that it starts a new thread. */
   more(way: Offering): ReactNode;
 }
@@ -102,13 +103,22 @@ export function EntryRow({ id, entry, way, line, selected, cells, onPoint, onLea
   const level = cells.level(way);
   const hidden = ways.every((item) => item.hidden);
   const legacy = ways.every((item) => item.legacy);
+  const released = ways.find((item) => item.isNew)?.model.releasedAt ?? model.releasedAt;
+  const isNew = ways.some((item) => item.isNew);
+  const showRelease = released && (cells.showRelease || isNew);
   const facts = line === "marks" ? entryFacts(entry.ways) : [line === "runtime" ? `${way.runtimeLabel} · ${wayText(way)}` : wayText(way), ...wayFacts(way)].join(" · ");
   return (
     <div
       id={id}
       role="option"
       aria-selected={selected}
-      aria-label={`${name}, ${way.runtimeLabel}${line === "marks" ? "" : `, ${wayText(way)}`}${access && line === "marks" ? `, ${access.label}` : ""}${current ? ", in use" : ""}`}
+      tabIndex={-1}
+      onKeyDown={(event) => {
+        if (event.currentTarget !== event.target || (event.key !== "Enter" && event.key !== " ")) return;
+        event.preventDefault();
+        onChoose(event.shiftKey);
+      }}
+      aria-label={`${name}, ${way.runtimeLabel}${line === "marks" ? "" : `, ${wayText(way)}`}${access && line === "marks" ? `, ${access.label}` : ""}${current ? ", in use" : ""}${showRelease ? `, released ${released}` : ""}`}
       data-provider={entry.maker}
       className={`model-row${selected ? " selected" : ""}${current ? " current" : ""}${hidden ? " hidden-model" : ""}`}
       onMouseEnter={onPoint}
@@ -117,8 +127,8 @@ export function EntryRow({ id, entry, way, line, selected, cells, onPoint, onLea
     >
       <span className="model-text">
         <span className="model-line">
-          <strong>{name}</strong>
-          {ways.some((item) => item.isNew) ? <span className="model-badge model-badge-new">NEW</span> : null}
+          <strong dir="auto">{name}</strong>
+          {isNew ? <span className="model-badge model-badge-new" title={released}>NEW</span> : null}
           {cells.showLegacy && legacy ? <span className="model-badge">legacy</span> : null}
           {hidden ? <span className="model-badge">hidden</span> : null}
           {chosen ? <em className="model-chosen">{chosen}</em> : null}
@@ -130,6 +140,7 @@ export function EntryRow({ id, entry, way, line, selected, cells, onPoint, onLea
         <small className="model-facts">
           {line === "marks" ? <RuntimeMarks ways={entry.ways} /> : null}
           {line === "runtime" ? <ProviderIconStack runtimeProvider={runtime} runtimeName={way.runtimeLabel} className="row-icon" hint={false} /> : null}
+          {cells.showRelease && released ? <time dateTime={released}>{released}</time> : null}
           {facts || selected ? <span>{facts}{selected ? cells.more(way) : null}</span> : null}
         </small>
       </span>

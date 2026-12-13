@@ -3,7 +3,7 @@ import { useMemo, useState, useSyncExternalStore } from "react";
 import { ArrowDown, ArrowUp, Star } from "lucide-react";
 import type { TauModelPreferences, UiModel, UiRuntimeBackend } from "../../shared/contracts";
 import { modelDisplayName, readModelName, readModelPreferences } from "../../shared/model-preferences";
-import { billingBadge, formatPrice, formatTokens, modelKey, offeringKey, orderedPositions } from "../components/model-offerings";
+import { billingBadge, formatPrice, formatTokens, modelKey, normalizeModelSearch, offeringKey, orderedPositions } from "../components/model-offerings";
 import { usePreferences } from "../renderer-services-context";
 import { useRuntimeCatalogs } from "../use-runtime-catalog";
 import type { RuntimeCatalogEntry } from "../../workbench/runtime-catalog-store";
@@ -60,12 +60,12 @@ function RuntimeModelList({ backend, models, catalog }: { backend: UiRuntimeBack
   const [filter, setFilter] = useState("");
   const value = setting.value;
   const arranged = useMemo(() => {
-    const starred = settings.favouriteModels;
-    return arrangeModels(models, value, (model) => starred.indexOf(offeringKey(backend.kind, model)));
+    const starred = new Map(settings.favouriteModels.map((key, index) => [key, index]));
+    return arrangeModels(models, value, (model) => starred.get(offeringKey(backend.kind, model)) ?? -1);
   }, [backend.kind, models, settings.favouriteModels, value]);
   const hidden = new Set(value.hidden);
-  const needle = filter.trim().toLowerCase();
-  const visible = needle ? arranged.filter(({ model }) => `${modelDisplayName(model, value)} ${model.name} ${model.id}`.toLowerCase().includes(needle)) : arranged;
+  const needle = normalizeModelSearch(filter);
+  const visible = needle ? arranged.filter(({ model }) => normalizeModelSearch(`${modelDisplayName(model, value)} ${model.name} ${model.id}`).includes(needle)) : arranged;
   const allHidden = models.length > 0 && models.every((model) => hidden.has(modelKey(model)));
   const favourites = arranged.filter((entry) => entry.group === "favourite").length;
 
@@ -111,7 +111,8 @@ function RuntimeModelList({ backend, models, catalog }: { backend: UiRuntimeBack
       <div className="runtime-models" role="list" aria-label={`${backend.label} models`}>
         {models.length === 0 ? <NoModels backend={backend} entry={catalog} /> : null}
         {visible.map(({ model, group }, index) => {
-          const at = arranged.findIndex((entry) => entry.model === model);
+          // Moving is enabled only on the unfiltered list. Its index is the arranged position.
+          const at = index;
           const key = modelKey(model);
           const startsGroup = !needle && (index === 0 || visible[index - 1]!.group !== group) && (group !== "shown" || favourites > 0);
           const isHidden = hidden.has(key);
@@ -128,12 +129,13 @@ function RuntimeModelList({ backend, models, catalog }: { backend: UiRuntimeBack
                   onClick={() => preferences.toggleFavouriteModel(offeringKey(backend.kind, model))}
                 ><Star size={12} fill={group === "favourite" ? "currentColor" : "none"} /></button>
                 <span className="runtime-model-name">
-                  <TextField label={`Display name for ${model.name}`} value={value.names?.[key] ?? ""} placeholder={model.name} width="full" disabled={!setting.writable}
+                  <TextField dir="auto" label={`Display name for ${model.name}`} value={value.names?.[key] ?? ""} placeholder={model.name} width="full" disabled={!setting.writable}
                     validate={(text) => text.trim() && !readModelName(text) ? "Use up to 120 characters on one line." : undefined}
                     onCommit={(text) => rename(model, text)} />
-                  <code>{model.id}</code>
+                  <code dir="auto">{model.id}</code>
                 </span>
                 <span className="runtime-model-facts">
+                  {model.releasedAt ? <time dateTime={model.releasedAt}>{model.releasedAt}</time> : null}
                   {access ? <span>{access.label}</span> : null}
                   {model.contextWindow ? <span>{formatTokens(model.contextWindow)}</span> : null}
                   {model.price ? <span>{formatPrice(model.price)}</span> : null}

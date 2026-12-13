@@ -96,7 +96,7 @@ export function ProjectSettingsDialog({ project, current, automatic, onSave, onC
     <Dialog className="confirm-dialog project-settings-dialog" label="Project settings" onClose={onClose}>
       <h2>Project settings</h2>
       <div className="project-settings-identity">
-        <strong>{project.name}</strong>
+        <strong dir="auto">{project.name}</strong>
         <MiddleTruncate value={project.displayPath ?? project.path} title={project.displayPath ?? project.path} />
         {onShowFolder ? <button type="button" className="text-button" onClick={onShowFolder}>Show in {fileManagerName ?? "Finder"}</button> : null}
       </div>

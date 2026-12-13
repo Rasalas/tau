@@ -355,6 +355,7 @@ export function createUsageHostExtension(options: UsageHostOptions = {}): Worker
           return { ...base, status: "ok", detail: `${accounts.length} ${accounts.length === 1 ? "account" : "accounts"}, ${windows} ${windows === 1 ? "window" : "windows"}.` };
         });
         const accounts = answers.flatMap((answer) => {
+          if (answer.accounts && !answer.accounts.some((account) => account.unavailable?.reason === "failed")) return answer.accounts;
           const previous = history.latest(answer.source.extensionId);
           if (!answer.accounts) return previous.map((account) => ({ ...account, unavailable: { reason: "failed" as const, message: answer.error ?? "Could not refresh limits." } }));
           return answer.accounts.map((account) => account.unavailable?.reason === "failed"

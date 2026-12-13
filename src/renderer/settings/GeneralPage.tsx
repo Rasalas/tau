@@ -46,7 +46,7 @@ export function GeneralPage({ themeHere, sections = [], onNotify = () => undefin
   const preferences = usePreferences();
   const dictation = useClientEnvironment().dictation;
   const DictationSettings = dictation?.Settings;
-  const { sendShortcut } = useSyncExternalStore(preferences.subscribe, preferences.getSnapshot);
+  const { sendShortcut, resizeImages } = useSyncExternalStore(preferences.subscribe, preferences.getSnapshot);
   const composerFolds = useSyncExternalStore(composerFold.subscribe, composerFold.get);
   const mac = isMacPlatform();
   const mod = mac ? "⌘" : "Ctrl+";
@@ -134,6 +134,13 @@ export function GeneralPage({ themeHere, sections = [], onNotify = () => undefin
           wholeMachine
           help={`While a turn runs, the send key queues a follow-up and ${mod}Return steers the turn (${mod}${shift}Return when ${mod}Return sends).`}
           control={<Select label="Send with" width="md" value={sendShortcut} options={SEND_SHORTCUTS.map((entry) => ({ value: entry.value, label: entry.label.replace("⌘", mod) }))} onChange={(value) => preferences.setSendShortcut(value)} />}
+        />
+        <SettingRow
+          id={settingAnchor("Resize large images")}
+          title="Resize large images"
+          description="Fit PNG and JPEG attachments within 2,000 pixels on each side."
+          help="Turn off to attach the original bytes on this device. File size limits still apply. The model provider may resize images."
+          control={<Switch label="Resize large images" checked={resizeImages} onChange={(on) => preferences.setResizeImages(on)} />}
         />
         <SettingRow
           id={settingAnchor("Fold the composer while scrolling")}

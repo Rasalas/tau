@@ -16,6 +16,7 @@ export type PushKind = "completed" | "failed" | "turn" | "question" | "approval"
 
 /** Setting `values.tau.push.content`: the thread's title alone, or with what the agent said. */
 export type PushContent = "title" | "excerpt";
+export const PUSH_ATTENTION_KEY = "attention-only";
 export const PUSH_CONTENT_KEY = "content";
 export const DEFAULT_PUSH_CONTENT: PushContent = "excerpt";
 

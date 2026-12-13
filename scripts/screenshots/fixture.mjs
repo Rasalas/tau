@@ -59,7 +59,7 @@ export const SDK_MODELS = [
   { value: "haiku", displayName: "Haiku", description: "Fastest for quick answers", resolvedModel: "claude-haiku-4-5" },
 ];
 /** The Antigravity release Tau pins (`kits/antigravity/release.ts`), so the sample copy reads as current. */
-const ANTIGRAVITY_VERSION = "agy_acp_server_1.1.1";
+const ANTIGRAVITY_VERSION = "1.5.29";
 const WATCHER = "export function PairingRequestWatcher({ onRequest }) {\n  useEffect(() => {\n    return watcher.subscribe(onRequest);\n  }, []);\n}\n";
 
 /**
@@ -247,23 +247,23 @@ export function writeFixture({ root, baseUrl, tauRoot, now = Date.now() }) {
   const opencodeCommand = join(paths.bin, "opencode");
   writeFileSync(opencodeCommand, `#!/bin/sh\nexec "${process.execPath}" "${join(tauRoot, "kits", "opencode", "fixtures", "fake-serve.mjs")}" "$@"\n`);
   chmodSync(opencodeCommand, 0o755);
-  // Antigravity: a "managed" copy of the pinned release whose server and harness only exist, and a
+  // Antigravity: a "managed" copy of the pinned release whose CLI only exists, and a
   // sign-in marker in Tau's own profile; nothing starts them.
   const antigravityRelease = "5".repeat(64);
   const antigravityManaged = join(kitState, "tau.antigravity", "tools", "antigravity-acp", `${process.platform}-${process.arch}`);
   const antigravity = join(antigravityManaged, "versions", antigravityRelease);
   mkdirSync(antigravity, { recursive: true });
   const stub = "#!/bin/sh\necho 'stub Antigravity: not a real server' >&2\nexit 1\n";
-  for (const name of ["agy_acp_server.par", "localharness_external"]) {
+  for (const name of [process.platform === "win32" ? "agy.exe" : "antigravity"]) {
     writeFileSync(join(antigravity, name), stub);
     chmodSync(join(antigravity, name), 0o755);
   }
   const file = (name) => ({ name, bytes: Buffer.byteLength(stub) });
-  writeFileSync(join(antigravity, ".install-complete.json"), JSON.stringify({ releaseId: antigravityRelease, version: ANTIGRAVITY_VERSION, executable: file("agy_acp_server.par"), harness: file("localharness_external") }));
+  writeFileSync(join(antigravity, ".install-complete.json"), JSON.stringify({ releaseId: antigravityRelease, version: ANTIGRAVITY_VERSION, executable: file(process.platform === "win32" ? "agy.exe" : "antigravity") }));
   writeFileSync(join(antigravityManaged, "active.json"), JSON.stringify({ releaseId: antigravityRelease }));
   const antigravityProfile = join(kitState, "tau.antigravity", "profile", "antigravity-acp");
   mkdirSync(antigravityProfile, { recursive: true });
-  writeFileSync(join(antigravityProfile, "acp_token.json"), "{}\n");
+  writeFileSync(join(antigravityProfile, "antigravity-oauth-token"), "{}\n");
 
   writeOutsideUsage(paths, { now, cwds: [shop, desk, garden] });
 

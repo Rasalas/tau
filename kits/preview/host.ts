@@ -59,7 +59,7 @@ import { defaultsFromSettings } from "./settings.js";
 import { DEFAULT_PREVIEW_DEFAULTS, fitViewport, readAppearance, readDefaults, readViewport, readZoom, stepZoom } from "./viewport.js";
 import { CookieImportHost, type CookieImportWindow } from "./cookie-import-host.js";
 import type { CookieJar } from "./cookie-import.js";
-import { pageInput, previewFocusKind, readPreviewInput, type PreviewPageInput } from "./remote-input.js";
+import { pageInput, previewFieldBounds, previewFocusKind, readPreviewInput, type PreviewPageInput } from "./remote-input.js";
 import { pinnedWindowCalls } from "../_host-window/pinned-calls.js";
 import { previewMachineRouting } from "./machine-routing.js";
 import { DeviceLayout, readPreviewViewer, type PreviewDeviceMetrics } from "./device-layout.js";
@@ -781,7 +781,15 @@ class PreviewController implements PreviewToolController {
     if (!shared) this.liveCapture = { maxWidth, at: now, frame };
     const taken = await frame.catch(() => null);
     if (!taken) return null;
-    return taken.id === fields.since ? { id: taken.id, unchanged: true } : taken;
+    if (taken.id === fields.since) return { id: taken.id, unchanged: true };
+    if (fields.fieldBounds === true && this.mayLayOut(call) && view.input) {
+      const bounds = await view.evaluate(pageCall(previewFieldBounds), true).catch(() => undefined);
+      if (Array.isArray(bounds) && bounds.length <= 48 && bounds.every((rect) =>
+        Array.isArray(rect) && rect.length === 4 && rect.every((n) => Number.isFinite(n) && n >= 0 && n <= 1))) {
+        return { ...taken, fields: bounds as ReturnType<typeof previewFieldBounds> };
+      }
+    }
+    return taken;
   }
 
   /**

@@ -94,10 +94,10 @@ export function fit(picture: { width: number; height: number }, box: { width: nu
 }
 
 /** Frames of the page from the Preview's host half; each request says what this device's screen is now. */
-function browserSource(viewer: () => PreviewViewer | undefined): LiveFrameSource {
+function browserSource(viewer: () => PreviewViewer | undefined, fields: boolean): LiveFrameSource {
   return async (maxWidth, since) => {
     const current = viewer();
-    return await previewKit["live-frame"]({ maxWidth, ...(since ? { since } : {}), ...(current ? { viewer: current } : {}) }) as LiveFrameAnswer;
+    return await previewKit["live-frame"]({ maxWidth, ...(fields ? { fieldBounds: true } : {}), ...(since ? { since } : {}), ...(current ? { viewer: current } : {}) }) as LiveFrameAnswer;
   };
 }
 
@@ -160,11 +160,14 @@ export default function RemotePreview({ active, actions, compact }: { active: bo
   const described = useRef<PreviewViewer | undefined>(undefined);
   const stage = useRef<HTMLDivElement>(null);
   const image = useRef<HTMLImageElement>(null);
+  const field = useRef<HTMLInputElement>(null);
+  const focusRequest = useRef(0);
   const pointer = useRef<Pointer | undefined>(undefined);
   const [draft, setDraft] = useState("");
   const [address, setAddress] = useState(state.url);
   const [editing, setEditing] = useState(false);
   const [secret, setSecret] = useState(false);
+  const [checkingField, setCheckingField] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -186,7 +189,7 @@ export default function RemotePreview({ active, actions, compact }: { active: bo
     described.current = element ? describeViewer(id, innerBox(element), screenTraits(), described.current) : undefined;
     return described.current;
   }, [id]);
-  const pageFrames = useMemo(() => browserSource(viewer), [viewer]);
+  const pageFrames = useMemo(() => browserSource(viewer, compact && mayInput), [viewer, compact, mayInput]);
   const source = useMemo<LiveFrameSource | undefined>(() => {
     if (view === "browser") return state.url && !noWindow && !exited ? pageFrames : undefined;
     return screen && threadId ? screenFrameSource(screen, threadId) : undefined;
@@ -207,23 +210,48 @@ export default function RemotePreview({ active, actions, compact }: { active: bo
   const canDrive = view === "browser" ? mayInput && Boolean(state.url) && !noWindow : !readOnly && Boolean(screen?.input && threadId);
 
   // A secret field on the page makes this device's own field a password field; switching away forgets it.
-  useEffect(() => { setSecret(false); }, [view, state.url]);
+  useEffect(() => {
+    setSecret(false);
+    setDraft("");
+    setCheckingField(false);
+    const leave = () => {
+      focusRequest.current++;
+      pointer.current = undefined;
+      if (field.current?.type === "password") setDraft("");
+      field.current?.blur();
+      setCheckingField(false);
+    };
+    window.addEventListener("blur", leave);
+    return () => { focusRequest.current++; window.removeEventListener("blur", leave); };
+  }, [active, canDrive, view, state.url]);
 
-  const send = useCallback(async (input: Input): Promise<void> => {
+  const send = useCallback(async (input: Input, touch = false): Promise<void> => {
+    const request = ++focusRequest.current;
     setError("");
     try {
       if (view === "browser") {
         const result = await previewKit.input(input);
+        if (request !== focusRequest.current) return;
+        if (touch) {
+          if (result.focus === "none") { field.current?.blur(); setDraft(""); }
+          else if (document.activeElement === document.body || document.activeElement === image.current) {
+            field.current?.focus({ preventScroll: true });
+          }
+        }
+        if (result.focus !== "secret" && secret) setDraft("");
         setSecret(result.focus === "secret");
       } else if (screen?.input && threadId) {
         await screen.input(threadId, input);
       }
     } catch (problem) {
+      if (request !== focusRequest.current) return;
+      if (touch) { field.current?.blur(); setDraft(""); }
       setError(errorMessage(problem));
     } finally {
+      if (request === focusRequest.current) setCheckingField(false);
       frames.poke();
     }
-  }, [frames, screen, threadId, view]);
+  }, [frames, screen, threadId, view, secret]);
 
   const fractionAt = (clientX: number, clientY: number): { x: number; y: number } | undefined => {
     const rect = image.current?.getBoundingClientRect();
@@ -266,7 +294,19 @@ export default function RemotePreview({ active, actions, compact }: { active: bo
     const at = fractionAt(current.x, current.y);
     if (!at) return;
     if (current.scrolling) flushScroll(current, at);
-    else void send({ kind: "click", ...at });
+    else {
+      const touch = compact && view === "browser" && event.pointerType === "touch";
+      if (touch) {
+        // WebKit can require a synchronous focus inside the gesture. The page
+        // confirms the target after the click. Mask typing until it does.
+        if (secret || checkingField) setDraft("");
+        setCheckingField(true);
+        if (frames.picture?.fields?.some(([l, t, r, b]) => at.x >= l && at.x <= r && at.y >= t && at.y <= b)) {
+          field.current?.focus({ preventScroll: true });
+        } else field.current?.blur();
+      }
+      void send({ kind: "click", ...at }, touch);
+    }
   };
   const onWheel = (event: WheelEvent<HTMLImageElement>) => {
     const rect = image.current?.getBoundingClientRect();
@@ -289,7 +329,7 @@ export default function RemotePreview({ active, actions, compact }: { active: bo
 
   const typeText = (event: FormEvent) => {
     event.preventDefault();
-    if (!draft || busy) return;
+    if (!draft || busy || checkingField) return;
     const text = draft;
     // The field never keeps what went to the page, least of all a password.
     setDraft("");
@@ -384,6 +424,9 @@ export default function RemotePreview({ active, actions, compact }: { active: bo
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
+          // The pointer handlers already dispatched this tap. On iOS the
+          // subsequent synthetic mouse click takes focus back from the input.
+          onTouchEnd={compact && canDrive && view === "browser" ? (event) => event.preventDefault() : undefined}
           onPointerCancel={() => { pointer.current = undefined; }}
           onWheel={onWheel}
         />
@@ -392,8 +435,9 @@ export default function RemotePreview({ active, actions, compact }: { active: bo
     {readOnly ? <p className="preview-remote-note">{READ_ONLY_NOTE}</p> : <>
       <form className="preview-remote-type" onSubmit={typeText}>
         <input
+          ref={field}
           aria-label={secret ? "Password for the page" : "Text for the page"}
-          type={secret ? "password" : "text"}
+          type={secret || checkingField ? "password" : "text"}
           placeholder={secret ? "Password: goes to the page, never recorded" : "Type into the focused field"}
           autoComplete={secret ? "current-password" : "off"}
           autoCapitalize="none"
@@ -404,7 +448,7 @@ export default function RemotePreview({ active, actions, compact }: { active: bo
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
         />
-        <button type="submit" className="preview-remote-icon primary" aria-label="Send the text" {...tooltipProps("Send the text to the page")} disabled={!canDrive || !draft || busy}><Send size={18} /></button>
+        <button type="submit" className="preview-remote-icon primary" aria-label="Send the text" {...tooltipProps("Send the text to the page")} disabled={!canDrive || !draft || busy || checkingField}><Send size={18} /></button>
       </form>
       <div className="preview-remote-keys" role="toolbar" aria-label="Keys" data-sheet-drag="off">
         <button type="button" className="preview-remote-key" aria-label="Paste" {...tooltipProps("Paste the clipboard into the focused field")} disabled={!canDrive} onClick={paste}><ClipboardPaste size={16} aria-hidden="true" /></button>

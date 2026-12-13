@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { WorkbenchActions } from "tau";
 import { createFakeHostClient } from "../../src/renderer/test-support/fake-host-client.js";
 import { HostClientProvider, setHostClient } from "../../src/renderer/test-support/kit-harness.js";
-import { EMPTY_PREVIEW_STATE, type PreviewState } from "./protocol.js";
+import { EMPTY_PREVIEW_STATE, type FieldBounds, type PreviewState } from "./protocol.js";
 import RemotePreview, { fit, layoutOwner } from "./remote-view.js";
 import { viewerId } from "./viewer.js";
 import { previewHold, windowName } from "./screen-store.js";
@@ -32,9 +32,9 @@ afterEach(() => {
   previewHold.set(undefined);
 });
 
-function setup(options: { readOnly?: boolean; focus?: "secret" | "field" | "none"; url?: string; state?: Partial<PreviewState> } = {}) {
+function setup(options: { fields?: FieldBounds[]; readOnly?: boolean; focus?: "secret" | "field" | "none"; url?: string; state?: Partial<PreviewState> } = {}) {
   const invoke = vi.fn(async (command: string, _input?: unknown) => {
-    if (command === "live-frame") return { id: "f1", data: "SlBFRw==", width: 400, height: 200, url: "http://localhost:18727/" };
+    if (command === "live-frame") return { id: "f1", data: "SlBFRw==", width: 400, height: 200, url: "http://localhost:18727/", fields: options.fields };
     if (command === "input") return { focus: options.focus ?? "field" };
     return undefined;
   });
@@ -86,6 +86,52 @@ describe("fitting the picture", () => {
 });
 
 describe("the Preview on another device", () => {
+  it("focuses inside the touch gesture, masks pending text and ignores a late reply after leaving", async () => {
+    const { invoke } = setup({ fields: [[0.1, 0.1, 0.3, 0.3]] });
+    const image = await picture();
+    expect(invoke).toHaveBeenCalledWith("live-frame", expect.objectContaining({ fieldBounds: true }));
+    const tap = { pointerId: 1, clientX: 100, clientY: 150, pointerType: "touch" };
+    fireEvent.pointerDown(image, tap);
+    fireEvent.pointerUp(image, tap);
+    // Letting WebKit synthesize a click here blurs the field we just focused.
+    expect(fireEvent.touchEnd(image, { cancelable: true })).toBe(false);
+    const field = screen.getByLabelText("Text for the page") as HTMLInputElement;
+    expect(document.activeElement).toBe(field);
+    expect(field.type).toBe("password");
+    fireEvent.change(field, { target: { value: "private" } });
+    fireEvent.blur(window);
+    await waitFor(() => expect(field.type).toBe("text"));
+    expect(field.value).toBe("");
+    expect(document.activeElement).not.toBe(field);
+    expect(inputs(invoke)).toEqual([{ kind: "click", x: 0.25, y: 0.25 }]);
+  });
+
+  it("does not steal focus from another control while confirming a field", async () => {
+    setup({ fields: [[0.1, 0.1, 0.3, 0.3]] });
+    const image = await picture();
+    const tap = { pointerId: 1, clientX: 100, clientY: 150, pointerType: "touch" };
+    fireEvent.pointerDown(image, tap);
+    fireEvent.pointerUp(image, tap);
+    const field = screen.getByLabelText("Text for the page") as HTMLInputElement;
+    const { getByLabelText } = render(<input aria-label="Address" />);
+    const address = getByLabelText("Address");
+    address.focus();
+    await waitFor(() => expect(field.type).toBe("text"));
+    expect(document.activeElement).toBe(address);
+  });
+
+  it("leaves the keyboard closed for a tap on a button", async () => {
+    setup({ fields: [[0, 0, 0.1, 0.1]], focus: "none" });
+    const image = await picture();
+    const tap = { pointerId: 1, clientX: 100, clientY: 150, pointerType: "touch" };
+    fireEvent.pointerDown(image, tap);
+    fireEvent.pointerUp(image, tap);
+    const field = screen.getByLabelText("Text for the page") as HTMLInputElement;
+    expect(document.activeElement).not.toBe(field);
+    await waitFor(() => expect(field.type).toBe("text"));
+    expect(document.activeElement).not.toBe(field);
+  });
+
   it("shows the host's page and turns a tap into a click where it landed", async () => {
     const { invoke } = setup();
     const image = await picture();

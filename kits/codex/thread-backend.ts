@@ -209,6 +209,7 @@ function derivedTitle(text: string): string | undefined {
 }
 
 export function storedModel(model: CodexModel): CodexStoredModel {
+  const upgrade = model.upgradeInfo?.model ?? model.upgrade;
   const tiers = model.serviceTiers?.length ? model.serviceTiers : (model.additionalSpeedTiers ?? []).map((id) => ({ id, name: id === "fast" ? "Fast" : id }));
   const serviceTiers = tiers.length && !tiers.some((tier) => tier.id === "default") ? [{ id: "default", name: "Standard" }, ...tiers] : tiers;
   return {
@@ -219,6 +220,7 @@ export function storedModel(model: CodexModel): CodexStoredModel {
     efforts: model.supportedReasoningEfforts.map((effort) => effort.reasoningEffort),
     ...(model.defaultReasoningEffort ? { defaultEffort: model.defaultReasoningEffort } : {}),
     ...(model.isDefault ? { isDefault: true } : {}),
+    ...(typeof upgrade === "string" && upgrade.trim() ? { upgrade: upgrade.trim() } : {}),
     ...(model.inputModalities ? { images: model.inputModalities.includes("image") } : {}),
   };
 }
@@ -473,6 +475,9 @@ export class CodexThreadRuntimeBackend implements ThreadRuntimeBackend {
   }
 
   async models(): Promise<UiModel[]> {
+    // A background catalog probe may have discovered new models on this account.
+    const stored = await this.options.storedModels?.().catch(() => undefined);
+    if (stored?.length && !this.switchingAccount) this.modelList = [...stored];
     if (this.modelList.length === 0) this.modelList = [...await this.options.models?.().catch(() => []) ?? []];
     return this.modelList.map((model) => ({ provider: MODEL_PROVIDER, id: model.id, name: model.name }));
   }
@@ -523,8 +528,10 @@ export class CodexThreadRuntimeBackend implements ThreadRuntimeBackend {
 
   private async setModel(id: string): Promise<void> {
     if (this.switchingAccount) throw new Error("Wait for the Codex account switch to finish.");
-    if (this.chosenServiceTier) await this.setServiceTier(null);
+    if (!this.modelList.some((model) => model.id === id)) await this.models();
+    if (this.switchingAccount) throw new Error("Wait for the Codex account switch to finish.");
     if (this.modelList.length > 0 && !this.modelList.some((model) => model.id === id)) throw new Error(`Codex offers no model "${id}" to this account.`);
+    if (this.chosenServiceTier) await this.setServiceTier(null);
     this.chosenModel = id;
     const efforts = this.currentModel()?.efforts;
     // An effort the new model does not know would be refused on the next turn.

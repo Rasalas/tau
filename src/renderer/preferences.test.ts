@@ -13,6 +13,13 @@ beforeEach(() => {
   preferences = new PreferencesStore();
 });
 
+it("keeps image scaling local to this client and enabled for existing users", () => {
+  expect(preferences.getSnapshot().resizeImages).toBe(true);
+  preferences.setResizeImages(false);
+  preferences.applyConfig({ transcriptDetail: "focused" });
+  expect(new PreferencesStore().getSnapshot().resizeImages).toBe(false);
+});
+
 describe("device dictation language", () => {
   it("follows the device until overridden, persists locally and is not replaced by host config", () => {
     expect(preferences.getSnapshot().dictationLanguage).toBe("");

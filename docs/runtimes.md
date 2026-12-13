@@ -28,7 +28,38 @@ Claude Code threads drive the installed `claude` CLI through the Claude Agent SD
 
 ## Antigravity
 
-Antigravity threads drive Google's Antigravity agent through the Agent Client Protocol: Tau downloads Google's ACP server once into its own state folder (from the official registry URL, verified by size and SHA-256) or uses a server of your own named on its Providers card (or by `TAU_ANTIGRAVITY_ACP_COMMAND`), and the sign-in with your Google account happens inside that server, in your browser; Tau never sees the token. Its card under Settings → Runtimes installs or updates that server, shows the account and signs out. The agent runs with a Gemini home of Tau's own, so it writes nothing into yours, but your `~/.gemini` skills are linked into it and your MCP servers are passed to it. For the same reason Onboarding cannot import your own Antigravity conversations; the wizard says so when it finds them. Antigravity has no read-only mode: it asks instead, so an MCP client whose execution ceiling is read-only cannot start Antigravity threads.
+Open **Settings → Runtimes → Antigravity**. Tau runs Google's official
+[`agy acp`](https://antigravity.google/docs/ide/extensions/acp/) over stdio.
+It looks for a compatible `agy` on PATH (1.5.22 or later). Otherwise use
+**Install 1.5.29** to download a private copy. Tau checks the download's size
+and SHA-256 against its pinned release. An explicit CLI path on the card or
+in `TAU_ANTIGRAVITY_ACP_COMMAND` takes precedence. Remove an override that
+still points to the retired standalone ACP server.
+
+Choose **Sign in with Google** for a personal or business account, complete
+sign-in in your browser and paste the one-time code or callback URL. The CLI
+handles the exchange and stores the login. An upgrade from the old server may
+require signing in again. Tau keeps its own Gemini directory for conversations.
+The CLI may share the system keyring with your terminal, so signing out can
+affect both. The card also offers a Gemini API key and Agent Platform (Vertex AI).
+
+A live session reports available models and, for the current model, its
+supported thinking levels. Tau learns these as you switch models and uses
+them in new drafts. Your chosen level belongs to that thread. Tau checks it
+again when resuming and clears it when switching to another model. A CLI
+that offers only model variants keeps those variants in the picker.
+
+**Show plan limits** is off by default. After Google sign-in, enable it to
+let Usage refresh the sidebar with [`agy usage --json`](https://antigravity.google/docs/cli/reference/).
+The CLI checks limits without sending a prompt. Signing out or changing
+the login clears this choice. Tau blocks direct Antigravity subscription
+access through Pi. A Gemini API key still works in Pi.
+See [Google's terms, section 6](https://antigravity.google/terms/).
+
+Tau links skills from `~/.gemini` and passes supported MCP servers to the agent.
+Onboarding cannot import conversations from your regular Antigravity profile.
+Antigravity asks for permission and has no read-only mode. An MCP client with
+a read-only execution ceiling cannot start Antigravity threads.
 
 ## Codex
 
@@ -99,7 +130,7 @@ using `\n` between IDs in each string:
 
 Settings → Runtimes lists, under **Agent tools**, each agent CLI Tau drives: its version, where it comes from and the command that updates it. Tau reads the source from where the executable really lives: a Homebrew formula or cask (only the formulae and casks each runtime names, and only with the `brew` of that prefix), a global npm, pnpm or bun install (the package's own folder in the path, so a global under a Homebrew-installed Node counts as npm's), or the program's own installer (the Agent SDK runtime's CLI under `~/.local/share`, `cursor-agent`, OpenCode's install script). Anything else, Grok Build's CLI among it for now, is shown as unknown and left to you.
 
-With **Keep agent tools up to date** on (Tau asks once, when the first update is out; the choice holds for this machine), Tau checks every six hours and runs that update itself as soon as none of the runtime's turns runs, then asks the program for its version and models again. Each run lands in the page's activity log with its command; a failed one keeps its output and the version it left. **Update now** runs one update by hand. Without the setting, the picker's runtime tab and an update toast say when a newer release is out, as before; for Antigravity, when Tau pins a newer server than it installed.
+With **Keep agent tools up to date** on (Tau asks once, when the first update is out; the choice holds for this machine), Tau checks every six hours and runs that update itself as soon as none of the runtime's turns runs, then asks the program for its version and models again. Each run lands in the page's activity log with its command; a failed one keeps its output and the version it left. **Update now** runs one update by hand. Without the setting, the picker's runtime tab and an update toast say when a newer release is out, as before; for Antigravity, when Tau pins a newer CLI than its managed copy.
 
 A Homebrew cask can lag npm by a release (Codex 0.159.1 was on npm while the cask still had 0.159.0). The page then says so ("Homebrew has 0.159.0, npm 0.159.1") and offers **Switch to npm**: after you confirm, Tau removes the Homebrew install and installs the npm package; if npm fails, it puts the Homebrew install back. Tau never switches on its own. Every command is an argument list built from the package names Tau knows, never a shell line. A test instance (`TAU_RUNTIME_UPDATE_COMMAND` or `TAU_NO_RUNTIME_UPDATES=1`) and safe mode run none.
 
@@ -109,9 +140,120 @@ A model list follows its program: once a CLI was replaced (its file's path, size
 
 ## Models Pi does not know yet
 
-Pi's model list comes with Tau's Pi package and with Pi's own online catalog. Tau adds a catalog of its own on top: `https://rasalas.github.io/tau/catalog/models.json`, signed with Tau's release key (`models.json.sig`). A host fetches it once a day (and on Refresh), checks the signature against the keys it ships and ignores a file without a valid one or with a lower `revision`; offline it keeps the last good copy (`<userData>/model-catalog.json`). The catalog only adds models Pi does not list, each built on a model of the same provider (`like`), with its context, output, input kinds, thinking levels, price per million tokens and release date; a provider your own `~/.pi/agent/models.json` shapes is left alone. `TAU_NO_MODEL_CATALOG=1` or `PI_OFFLINE` keeps it off the network.
+Tau keeps model data current independently of **Keep agent tools up to date**.
+A model that speaks a supported API can arrive without a Tau release. The
+runtime and the account still determine which models you can use. Tau keeps
+your current model, favourites, custom names, hidden entries and manual order.
 
-To change it, edit `catalog/models.json` (one entry per provider and model; raise `revision` with every change, never lower it) and merge to main: the Pages workflow builds it (`npm run site:catalog`), signs it with `TAU_RELEASE_SIGNING_KEY` in the `release` environment and publishes it with the site. Nothing is signed on a laptop. A test host reads its own catalog with `TAU_MODEL_CATALOG_URL` (an `https:` or `file:` address) and `TAU_MODEL_CATALOG_KEY`, the throwaway key that signed it.
+- Open the model picker and choose **New releases** (calendar icon) to see
+  models marked **NEW** for four weeks. Tau uses the publication day when
+  known. If a date is missing, it uses the first time a new model ID appeared
+  after a previous list from the same provider. A first login alone never
+  marks an entire catalog new. A month without a day is too imprecise for
+  the badge. **Newest** sorts dated entries first, then undated additions in
+  the order they became available, most recent first.
+- On a phone, **New releases** sits below the search field. The list sorts
+  across runtimes and shows the runtime, provider, billing method and date
+  where known. You can combine it with search and favourites. A model
+  offered by two accounts can appear twice so you can choose how to pay.
+- When a newer version is available in this thread, the composer offers
+  **Switch**. Tau prefers a successor named by the runtime. Otherwise it
+  compares version numbers within the same series, size and variant. The
+  same rule applies to gateways. For example, a new Gemini 3.10 Pro can
+  succeed Gemini 3.9 Pro. Both models must use the same provider, runtime
+  instance and billing method. A known reduction in image support, reasoning,
+  context or output limits rules out a direct suggestion.
+- **Review** opens the picker on the model when known API rates increase or
+  when a new arrival has no clear relationship to your selection. Tau
+  considers custom prices too. Choosing a model always takes an action.
+  Dismiss a suggestion to hide it on this client for that runtime and model.
+  Hidden models stay hidden. The notice waits until the composer is idle.
+- **Sort and filter → Refresh models** checks again immediately. The same
+  action is available after a search with no matches and just below the
+  search field on a phone. Devices refreshing the same host at the same
+  time share one check. The host asks npm, Homebrew and Cursor for current
+  CLI releases where relevant, even if it recently checked. A failed
+  download keeps the last successful answer. A refresh installs nothing.
+  If a search such as `GPT-6.3 Astra` finds nothing and the associated CLI
+  has an update, the picker shows it. Updating can help when a CLI is old.
+  Access still depends on the provider and account.
+  **Settings → Runtimes → Agent tools → Refresh** also checks installed
+  versions. The **Model catalog** row shows the last successful check of
+  all enabled public sources and indicates offline or incomplete updates.
+- Desktop and headless hosts read local data at startup. After 30 seconds,
+  then hourly while the host runs, Tau checks for stale data. It asks for
+  public data when it is six hours old and rechecks old native runtime lists
+  through the background queue. Pi checks account-specific lists using its own
+  freshness rules. **Refresh models** also forces a fresh query to Pi.
+  Opening the picker revalidates runtime lists older than ten minutes.
+  If a laptop slept past a scheduled check, opening the picker starts it
+  in the background. After a public source fails, Tau retries after a minute,
+  doubling the delay up to one hour. Healthy sources keep their usual cache
+  lifetime. You can still use **Refresh models** immediately.
+  Runtime answers are saved in `<userData>/runtime-catalogs.json`.
+
+For example, if you checked at 22:00 and a model launches at 23:00, Tau
+receives no launch signal. **Refresh models** starts a check right away.
+The model appears once your runtime lists it for the account and Tau can
+use its API. An open host also checks on the schedule above. A staged
+rollout, an older CLI or a new protocol can delay availability. Antigravity
+supplies its list in an official ACP session. Refreshing a draft uses the
+last list that session reported and never starts a paid turn to discover models.
+
+### Public model data
+
+- The [signed catalog](https://rasalas.github.io/tau/catalog/models.json)
+  supplements Pi's bundled and online catalogs. Tau checks `models.json.sig`
+  against its release keys, rejects rollbacks and keeps the last good revision
+  in `<userData>/model-catalog.json`. A provider you configured in
+  `~/.pi/agent/models.json` keeps its configuration.
+- If the signed catalog lags behind Pi or the website is unavailable, Tau
+  can also check the latest stable Pi package directly with the npm registry.
+  It verifies the registry signature and SHA-512 digest before reading
+  allowlisted JSON files in memory. It never installs or runs that package.
+  The signed Tau catalog takes precedence. The host checks the cached package
+  in `<userData>/pi-package-catalog.json` again before reusing it offline.
+- [models.dev](https://models.dev/) supplies release dates, display names,
+  prices, limits, deprecation information and supported OpenCode additions.
+  Tau downloads a public file without sending a list of accounts or models.
+  It stores a subset in `<userData>/model-directory.json` and uses an ETag
+  when available. Failed downloads leave the previous data available.
+
+`TAU_NO_MODEL_CATALOG=1` disables all three public downloads.
+`PI_OFFLINE` also disables Pi's own online catalog. Safe mode skips the
+host's catalog scheduler. Setting `TAU_MODEL_CATALOG_URL` chooses a custom
+feed and disables direct npm discovery, including its cache.
+
+### Publishing model data
+
+The Pages workflow on main checks the latest stable
+[`@earendil-works/pi-ai`](https://www.npmjs.com/package/@earendil-works/pi-ai)
+every six hours. The discovery job verifies the npm registry signature and
+the tarball digest. It extracts only provider JSON, without installing or
+running the package. An addition must have a local chat template with the
+same provider, API, base URL and reasoning mode in the pinned baseline.
+The feed cannot supply endpoints, credentials or executable code. A new
+transport or provider still needs an implementation in Tau or its runtime.
+
+`catalog/models.json` holds optional reviewed exceptions. The workflow
+compares the result with the last signed publication. A changed catalog gets
+a higher revision. An unchanged scheduled check skips signing and deployment.
+Only the signing job can access `TAU_RELEASE_SIGNING_KEY` in the `release`
+environment. The normal Pages deployment publishes the result and signature.
+
+Older clients can read the signed feed without direct npm discovery.
+[GitHub disables scheduled workflows in inactive public repositories after
+60 days](https://docs.github.com/en/actions/how-tos/manage-workflow-runs/disable-and-enable-workflows).
+The direct check works independently of Pages. It still depends on the
+registry signing key, Pi's data format and the installed runtime's protocol
+support. A key rotation, a new login method or a different API can require
+an update. Keep the registry key and baseline integrity pin under review
+when changing the trusted sources or the oldest supported client.
+
+Run `npm run site:catalog:refresh -- /tmp/models.json` to inspect the generated
+data locally. `npm run site:catalog` builds the reviewed exceptions alone.
+A test host can use `TAU_MODEL_CATALOG_URL` (an HTTPS or local file URL)
+together with `TAU_MODEL_CATALOG_KEY` for a temporary signing key.
 
 ## Which runtime a thread gets
 

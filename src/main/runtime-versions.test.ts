@@ -7,6 +7,21 @@ function provider(kind: string, version?: HostRuntimeBackendProvider["version"])
 }
 
 describe("RuntimeVersions", () => {
+  it("does not roll back a manual refresh when a startup probe finishes late", async () => {
+    let finish!: (version: { tool: string; latest: string }) => void;
+    const pending = new Promise<{ tool: string; latest: string }>((resolve) => { finish = resolve; });
+    const version = vi.fn().mockReturnValueOnce(pending).mockResolvedValue({ tool: "codex", latest: "2.0.0" });
+    const onChange = vi.fn();
+    const registered = [provider("codex", version)];
+    const versions = new RuntimeVersions({ providers: () => registered, onChange, log: vi.fn(), now: () => 10, env: {} });
+    versions.refresh();
+    await versions.recheck("codex");
+    finish({ tool: "codex", latest: "1.0.0" });
+    await pending;
+    expect(versions.get("codex")?.latest).toBe("2.0.0");
+    expect(onChange).toHaveBeenCalledOnce();
+  });
+
   it("asks each backend once a day and reports a change once", async () => {
     let now = 0;
     const version = vi.fn(async () => ({ tool: "codex", installed: "0.154.0", latest: "0.155.1" }));

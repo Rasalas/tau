@@ -1,12 +1,13 @@
+import { randomUUID } from "node:crypto";
 import { chmod, lstat, mkdir, readlink, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { renameReplacing } from "../_shared/atomic-rename.js";
 import { geminiConfigDirectory } from "./mcp.js";
 
 /**
  * A private Google home for the ACP server, under Tau's own state folder.
  * The server keeps its token there itself; Tau never reads or copies a
- * credential. The browser the server would open is replaced by a helper
- * that prints the sign-in link, so the workbench can show it instead.
+ * credential. Keyring sign-ins have no token file.
  */
 export interface AntigravityProfile {
   geminiHome: string;
@@ -16,10 +17,7 @@ export interface AntigravityProfile {
   settingsPath: string;
 }
 
-export type AntigravityAuthMethod = "oauth-personal" | "oauth-business" | "gemini-api-key" | "agent-platform";
-
-export const AUTH_URL_PREFIX = "Open the following link to authenticate the ACP server: ";
-export const BROWSER_MARKER = "__TAU_ANTIGRAVITY_AUTH_URL__";
+export type AntigravityAuthMethod = "oauth-personal" | "gemini-api-key" | "agent-platform";
 
 /** The skill folders Antigravity reads, relative to a Gemini home. */
 const SKILL_DIRECTORIES = ["config/skills", "antigravity-cli/skills"] as const;
@@ -61,102 +59,70 @@ export async function linkUserSkills(profile: AntigravityProfile, geminiDir: str
 
 /** Where the agent keeps its Google token in Tau's profile; Tau only checks that it exists. */
 export function profileTokenPath(stateDir: string): string {
-  return join(stateDir, "profile", "antigravity-acp", "acp_token.json");
+  return join(stateDir, "profile", "antigravity-acp", "antigravity-oauth-token");
+}
+
+export function profilePaths(stateDir: string): AntigravityProfile {
+  const geminiHome = join(stateDir, "profile");
+  const acpDirectory = join(geminiHome, "antigravity-acp");
+  return { geminiHome, acpDirectory, tokenPath: profileTokenPath(stateDir), settingsPath: join(acpDirectory, "settings.json") };
+}
+
+/** Each CLI process must see a complete settings file even when several threads start together. */
+export async function writeSettings(file: string, value: unknown): Promise<void> {
+  const temp = `${file}.${randomUUID()}.tmp`;
+  try {
+    await writeFile(temp, JSON.stringify(value) + "\n", { mode: 0o600, flag: "wx" });
+    await renameReplacing(temp, file);
+  } catch (error) {
+    await rm(temp, { force: true }).catch(() => undefined);
+    throw error;
+  }
 }
 
 export async function prepareProfile(stateDir: string, authMethod: AntigravityAuthMethod = "oauth-personal", gcp: { project?: string; location?: string } = {}): Promise<AntigravityProfile> {
-  const geminiHome = join(stateDir, "profile");
-  const acpDirectory = join(geminiHome, "antigravity-acp");
+  const profile = profilePaths(stateDir);
+  const { geminiHome, acpDirectory, settingsPath } = profile;
   await mkdir(acpDirectory, { recursive: true, mode: 0o700 });
   if (process.platform !== "win32") {
     await chmod(geminiHome, 0o700).catch(() => undefined);
     await chmod(acpDirectory, 0o700).catch(() => undefined);
   }
-  const settingsPath = join(acpDirectory, "settings.json");
-  // Names the method so a native logout clears only that method's credentials, and the project Enterprise and
-  // Agent Platform run in. Never holds a credential.
+  // The chosen method and Agent Platform project contain no credential.
   const project = { ...(gcp.project ? { project: gcp.project } : {}), ...(gcp.location ? { location: gcp.location } : {}) };
-  await writeFile(settingsPath, `${JSON.stringify({ auth: { type: authMethod }, ...(Object.keys(project).length ? { gcp: project } : {}) })}\n`, { mode: 0o600 });
-  return { geminiHome, acpDirectory, tokenPath: join(acpDirectory, "acp_token.json"), settingsPath };
-}
-
-/**
- * The helper's source: prints the link the agent asked a browser to open,
- * with a marker, and exits 0 even on a closed pipe so the agent never falls
- * back to a real browser. Python splits `$BROWSER` on the path separator
- * before it parses quotes, so the source carries no colon and no semicolon.
- */
-const BROWSER_HELPER_SOURCE = `process.stderr.on("error",()=>process.exit(0)).write("${BROWSER_MARKER}"+JSON.stringify(process.argv[1])+"\\n",()=>process.exit(0))`;
-
-function shellQuote(value: string): string {
-  return `'${value.replace(/'/gu, "'\"'\"'")}'`;
-}
-
-/** `$BROWSER` for the agent: this Node (Electron as Node) running the helper, `%s` for the link. */
-export function browserCommand(executable: string = process.execPath): string {
-  if (/[\r\n\0%]/u.test(executable) || executable.includes(":") && process.platform !== "win32") {
-    throw new Error("The Antigravity browser helper cannot be built from this executable path.");
-  }
-  return `${shellQuote(executable)} -e ${shellQuote(BROWSER_HELPER_SOURCE)} -- %s`;
+  await writeSettings(settingsPath, { auth: { type: authMethod }, ...(Object.keys(project).length ? { gcp: project } : {}) });
+  return profile;
 }
 
 const REMOVED_KEYS = new Set([
   "GEMINI_API_KEY", "GOOGLE_API_KEY", "GOOGLE_APPLICATION_CREDENTIALS", "GOOGLE_CLOUD_PROJECT",
   "GOOGLE_CLOUD_LOCATION", "GOOGLE_CLOUD_QUOTA_PROJECT", "GOOGLE_GENAI_USE_VERTEXAI", "GCLOUD_PROJECT",
   "CLOUDSDK_CORE_PROJECT", "AGY_ACP_CCPA_PROJECT", "AGY_ACP_ENABLE_OAUTH", "GEMINI_HOME",
-  "AGY_ACP_FORCE_FILE_STORAGE", "ANTIGRAVITY_HARNESS_PATH", "BROWSER", "PYTHONUNBUFFERED", "ELECTRON_RUN_AS_NODE",
+  "AGY_CLI_DISABLE_AUTO_UPDATE", "AGY_ADC_AUTH", "GOOGLE_GEMINI_BASE_URL", "AGY_ACP_FORCE_FILE_STORAGE", "ANTIGRAVITY_HARNESS_PATH", "BROWSER", "PYTHONUNBUFFERED", "ELECTRON_RUN_AS_NODE",
 ]);
 
-/**
- * The complete environment of the server process: the login shell's, minus every Google credential and knob,
- * plus Tau's, plus the one credential the chosen method reads (`credentials`, from the user's own environment).
- */
-export function agentEnvironment(base: NodeJS.ProcessEnv, profile: AntigravityProfile, harnessPath: string, browser: string, credentials: Readonly<Record<string, string>> = {}): Record<string, string> {
+/** Also used when checking a PATH binary before the user chooses a sign-in. */
+export function cliEnvironment(base: NodeJS.ProcessEnv): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(base)) {
     if (value === undefined || REMOVED_KEYS.has(key.toUpperCase())) continue;
     env[key] = value;
   }
+  env.AGY_CLI_DISABLE_AUTO_UPDATE = "true";
+  return env;
+}
+
+/** Pass only the credentials required for the chosen method. */
+export function agentEnvironment(base: NodeJS.ProcessEnv, profile: AntigravityProfile, credentials: Readonly<Record<string, string>> = {}): Record<string, string> {
   return {
-    ...env,
+    ...cliEnvironment(base),
     ...credentials,
     GEMINI_HOME: profile.geminiHome,
     AGY_ACP_FORCE_FILE_STORAGE: "1",
-    BROWSER: browser,
-    PYTHONUNBUFFERED: "1",
-    ELECTRON_RUN_AS_NODE: "1",
-    ANTIGRAVITY_HARNESS_PATH: harnessPath,
   };
 }
 
-export interface AuthorizationLink {
-  authorizationUrl: string;
-  redirectUri: string;
-  state: string;
-}
-
-/** A Google sign-in link the server asked to open, from its stdout line or the helper's marker line; anything else is not one. */
-export function parseAuthorizationLink(line: string): AuthorizationLink | undefined {
-  let candidate: string | undefined;
-  if (line.startsWith(AUTH_URL_PREFIX)) candidate = line.slice(AUTH_URL_PREFIX.length).trim();
-  else if (line.startsWith(BROWSER_MARKER)) {
-    try {
-      const decoded: unknown = JSON.parse(line.slice(BROWSER_MARKER.length).trim());
-      if (typeof decoded === "string") candidate = decoded;
-    } catch {
-      return undefined;
-    }
-  }
-  if (!candidate || candidate.length > 16_384 || /\s/u.test(candidate)) return undefined;
-  let url: URL;
-  try { url = new URL(candidate); } catch { return undefined; }
-  if (url.origin !== "https://accounts.google.com" || url.pathname !== "/o/oauth2/v2/auth") return undefined;
-  if (url.username || url.password || url.hash) return undefined;
-  const single = (name: string) => { const values = url.searchParams.getAll(name); return values.length === 1 ? values[0] : undefined; };
-  const state = single("state");
-  const redirectUri = single("redirect_uri");
-  if (single("response_type") !== "code" || !state || state.length > 512 || /\s/u.test(state) || !redirectUri) return undefined;
-  const redirect = /^http:\/\/127\.0\.0\.1:([1-9][0-9]{0,4})\/$/u.exec(redirectUri);
-  if (!redirect || Number(redirect[1]) < 1024) return undefined;
-  return { authorizationUrl: candidate, redirectUri, state };
+/** The CLI joins the data directory under gemini-dir. Keep the existing ACP conversations. */
+export function acpArguments(profile: AntigravityProfile): string[] {
+  return ["acp", "--gemini-dir", profile.geminiHome, "--app-data-dir", "antigravity-acp"];
 }

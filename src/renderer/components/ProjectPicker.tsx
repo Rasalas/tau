@@ -154,6 +154,7 @@ export function ProjectPicker({
     {!sheet || searchOpen ? <label className="project-picker-search">
       <Search size={15} />
       <input
+        dir="auto"
         ref={inputRef}
         value={query}
         onChange={(event) => {
@@ -201,8 +202,8 @@ export function ProjectPicker({
         >
           <ProjectIcon project={project} />
           <span>
-            <strong>{project.name}</strong>
-            <small {...tooltipProps(project.displayPath ?? project.path, { when: "truncated", variant: "code" })}>{machine ? `${machine} · ` : ""}{compactPath(project.displayPath ?? project.path)}</small>
+            <strong dir="auto">{project.name}</strong>
+            <small {...tooltipProps(project.displayPath ?? project.path, { when: "truncated", variant: "code" })}>{machine ? <><bdi>{machine}</bdi> · </> : null}{compactPath(project.displayPath ?? project.path)}</small>
           </span>
           {sheet ? <ChevronRight size={18} /> : preselect !== undefined && namesWorkspace(preselect, project.workspaceId, project.path) ? <Check size={14} aria-label="current" /> : null}
         </button>

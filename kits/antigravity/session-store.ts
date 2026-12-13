@@ -36,6 +36,8 @@ export interface AntigravitySessionRecord {
   usageTurns?: UsageTurn[];
   /** What the user picked for this thread; it is applied to every later session. */
   model?: string;
+  /** Explicit choice for this thread only. */
+  effort?: string;
   /** What the thread last actually ran on; shown before a session exists, never applied. */
   observedModel?: string;
   /** When Tau created the thread; records from before it was kept fall back to their first message. */
@@ -47,6 +49,8 @@ export interface AntigravitySessionRecord {
 export interface AntigravityStoredModel {
   value: string;
   name: string;
+  /** Undefined for a model the session did not select. An empty list clears stale options. */
+  efforts?: string[];
 }
 
 export interface AntigravitySessionStoreOptions {
@@ -98,6 +102,7 @@ function storedRecord(value: unknown): AntigravitySessionRecord | undefined {
   const usage = storedUsage(item.usage);
   const usageTurns = readUsageTurns(item.usageTurns);
   const model = boundedString(item.model, MAX_ID_LENGTH);
+  const effort = boundedString(item.effort, MAX_ID_LENGTH);
   const observedModel = boundedString(item.observedModel, MAX_ID_LENGTH);
   const messages = Array.isArray(item.messages) ? item.messages.flatMap((message) => { const parsed = storedMessage(message); return parsed ? [parsed] : []; }) : [];
   const createdAt = typeof item.createdAt === "number" && Number.isFinite(item.createdAt) ? item.createdAt : messages[0]?.timestamp;
@@ -113,6 +118,7 @@ function storedRecord(value: unknown): AntigravitySessionRecord | undefined {
     ...(usageTurns ? { usageTurns } : {}),
     ...(model ? { model } : {}),
     ...(observedModel ? { observedModel } : {}),
+    ...(effort ? { effort } : {}),
     ...(createdAt !== undefined ? { createdAt } : {}),
     updatedAt,
   };
@@ -132,7 +138,8 @@ function storedModel(value: unknown): AntigravityStoredModel | undefined {
   const item = value as Record<string, unknown>;
   const id = boundedString(item.value, MAX_ID_LENGTH);
   const name = boundedString(item.name, MAX_TITLE_LENGTH);
-  return id ? { value: id, name: name ?? id } : undefined;
+  const efforts = Array.isArray(item.efforts) ? [...new Set(item.efforts.flatMap((entry) => boundedString(entry, MAX_ID_LENGTH) ?? []))] : undefined;
+  return id ? { value: id, name: name ?? id, ...(efforts ? { efforts } : {}) } : undefined;
 }
 
 interface StoredFile {
@@ -292,7 +299,15 @@ export class AntigravitySessionStore {
   }
 
   setModel(tauThreadId: string, cwd: string, model: string | undefined): Promise<void> {
-    return this.update(tauThreadId, cwd, (record) => { if (model) record.model = model; else delete record.model; });
+    return this.update(tauThreadId, cwd, (record) => {
+      if ((record.model ?? record.observedModel) !== model) delete record.effort;
+      if (model) record.model = model;
+      else delete record.model;
+    });
+  }
+
+  setEffort(tauThreadId: string, cwd: string, effort: string | undefined): Promise<void> {
+    return this.update(tauThreadId, cwd, (record) => { if (effort) record.effort = effort; else delete record.effort; });
   }
 
   setObservedModel(tauThreadId: string, cwd: string, model: string): Promise<void> {
@@ -338,15 +353,29 @@ export class AntigravitySessionStore {
   /** The models the agent last offered this account; the picker reads them before a session exists. */
   async listModels(): Promise<AntigravityStoredModel[]> {
     await this.load();
-    return this.models.map((model) => ({ ...model }));
+    return this.models.map((model) => ({ ...model, ...(model.efforts ? { efforts: [...model.efforts] } : {}) }));
   }
 
-  async setModels(models: readonly AntigravityStoredModel[]): Promise<void> {
+  async setModels(models: readonly AntigravityStoredModel[]): Promise<boolean> {
     await this.load();
-    const next = models.flatMap((model) => { const parsed = storedModel(model); return parsed ? [parsed] : []; });
-    if (next.length === 0 || JSON.stringify(next) === JSON.stringify(this.models)) return;
+    const learned = new Map(this.models.map((model) => [model.value, model.efforts]));
+    const next = models.flatMap((model) => {
+      const parsed = storedModel(model);
+      if (!parsed) return [];
+      const efforts = parsed.efforts ?? learned.get(parsed.value);
+      return [{ value: parsed.value, name: parsed.name, ...(efforts?.length ? { efforts } : {}) }];
+    });
+    if (next.length === 0 || JSON.stringify(next) === JSON.stringify(this.models)) return false;
     this.models = next;
     await this.persistence.write({ models: [{ id: "default", models: next }] });
+    return true;
+  }
+
+  async clearModels(): Promise<void> {
+    await this.load();
+    if (!this.models.length) return;
+    this.models = [];
+    await this.persistence.write({ models: [{ id: "default", models: [] }] });
   }
 
   /** Takes a thread's record out for the host's trash; the CLI's own history stays where it is. */

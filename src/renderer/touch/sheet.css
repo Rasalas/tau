@@ -18,7 +18,11 @@
 .touch-sheet[data-detent="medium"] .touch-sheet-content { overflow-y: hidden; }
 
 /* Full-page selection on touch clients. */
-.touch-sheet.mobile-page { position: fixed; inset: 0; width: 100%; max-width: none; height: var(--tau-viewport-height, 100dvh); max-height: none; border: 0; border-radius: 0; padding: env(safe-area-inset-top, 0px) 0 env(safe-area-inset-bottom, 0px); box-shadow: none; }
+.touch-sheet.mobile-page {
+  position: fixed; inset: 0; width: 100%; max-width: none; height: var(--tau-viewport-height, 100dvh); max-height: none;
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+  border: 0; border-radius: 0; box-shadow: none;
+}
 .mobile-page .touch-sheet-body { gap: 0; }
 .mobile-page .touch-sheet-header { display: flex; justify-content: flex-start; gap: 12px; min-height: 68px; padding: 8px 14px; }
 .mobile-page .touch-sheet-header strong { font-size: var(--text-display); font-weight: 500; }

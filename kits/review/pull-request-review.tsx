@@ -4,9 +4,11 @@ import { errorMessage, Popover, Spinner } from "tau";
 import { modEnterLabel } from "../_shared/platform-keys.js";
 import { providerInfo, type PendingReviewComment, type PullRequestReviewEvent, type RequestService } from "./protocol.js";
 
+export const APPROVAL_NOTE = "Your approval is visible. This account lacks the write access needed to satisfy a required review.";
+
 const EVENTS: Array<{ value: PullRequestReviewEvent; label: string; hint: string }> = [
   { value: "comment", label: "Comment", hint: "Feedback without a verdict." },
-  { value: "approve", label: "Approve", hint: "Ready to merge as it is." },
+  { value: "approve", label: "Approve", hint: "You approve the proposed changes." },
   { value: "request-changes", label: "Request changes", hint: "Has to change before it merges." },
 ];
 
@@ -16,8 +18,9 @@ const EVENTS: Array<{ value: PullRequestReviewEvent; label: string; hint: string
  * it. The verdicts are the ones the provider takes: GitLab has no request
  * for changes, Azure DevOps no review without a vote.
  */
-export function ReviewComposer({ service, events: offered, pending, onRemovePending, onComment, onReview, onCancel }: {
+export function ReviewComposer({ service, approvalAdvisory, events: offered, pending, onRemovePending, onComment, onReview, onCancel }: {
   service: RequestService;
+  approvalAdvisory?: boolean;
   /** The verdicts the provider takes; none leaves only the plain comment. */
   events: readonly PullRequestReviewEvent[];
   pending: readonly PendingReviewComment[];
@@ -75,6 +78,7 @@ export function ReviewComposer({ service, events: offered, pending, onRemovePend
       {summaryRequired ? <p className="pr-empty">Forgejo requires a summary to request changes.</p> : null}
       {mode === "review" ? (
         <>
+          {approvalAdvisory && event === "approve" ? <p className="pr-empty" role="status">{APPROVAL_NOTE}</p> : null}
           <div className="pr-verdicts" role="radiogroup" aria-label="Verdict">
             {events.map((entry) => (
               <label key={entry.value} className={`pr-verdict ${event === entry.value ? "active" : ""}`} title={entry.hint}>

@@ -12,6 +12,17 @@ import type { WorkspaceStore } from "./store.js";
 afterEach(() => setHostClient(undefined));
 
 describe("Workspace Kit desktop extension", () => {
+  it("leaves Mod+Shift+G to the focused thread search", () => {
+    const { registry } = createKitHarness();
+    registry.activate(workspaceExtension);
+    const mac = /mac|iphone|ipad/iu.test(navigator.platform);
+    const event = new KeyboardEvent("keydown", { key: "G", shiftKey: true, ctrlKey: !mac, metaKey: mac });
+    try {
+      expect(registry.matchKeybinding(event, () => false)?.command.id).toBe("composer.branch");
+      expect(registry.matchKeybinding(event, (name) => name === "threadFindFocus")).toBeUndefined();
+    } finally { registry.deactivate(workspaceExtension.id); }
+  });
+
   it.each(["desktop", "web", "compact"] as const)("shows setup commands in a slot available to %s clients", async (profile) => {
     const invoke = vi.fn(async (_extension: string, command: string) => command === "project-approvals"
       ? [{ id: "setup", project: "/project", commands: ["printf setup"] }] : undefined);

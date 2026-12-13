@@ -102,6 +102,54 @@ describe("ThreadStore selective navigation subscriptions", () => {
     expect(changed).toHaveBeenCalledTimes(1);
   });
 
+  it("preserves rows through a reorder and tells removed rows after the new index is ready", () => {
+    const store = new ThreadStore();
+    const [a, b, c] = [shell("a"), shell("b"), shell("c")] as const;
+    store.applyThreadIndex({ projects: [], sessions: [a, b, c] });
+    const first = vi.fn();
+    const removed = vi.fn(() => store.getThread("b"));
+    store.subscribeToThread("a", first);
+    store.subscribeToThread("b", removed);
+    store.applyThreadIndex({ projects: [], sessions: [{ ...c }, { ...a }] });
+    expect(first).not.toHaveBeenCalled();
+    expect(removed).toHaveBeenCalledOnce();
+    expect(removed).toHaveReturnedWith(undefined);
+    expect(store.getThreadIds()).toEqual(["c", "a"]);
+    expect(store.getThread("a")).toBe(a);
+    store.applyThreadShell("a", shell("a", "new"));
+    expect(store.getThread("a")?.title).toBe("new");
+    expect(store.getThread("c")).toBe(c);
+    expect(first).toHaveBeenCalledOnce();
+  });
+
+  it("reconnects with updated parent, workspace and import metadata even when the titles stay the same", () => {
+    const store = new ThreadStore();
+    const project = { path: "/tmp/project", name: "project", lastOpenedAt: 1 };
+    const child = { ...shell("child"), parentThreadId: "a" };
+    store.applyThreadIndex({ projects: [project], sessions: [child] });
+    const revised = { ...project, workspaceId: "ws1_new", displayPath: "~/work" };
+    store.applyThreadIndex({ projects: [revised], sessions: [{ ...child, parentThreadId: "b" }] });
+    expect(store.getProjects()).toEqual([revised]);
+    expect(store.ancestorsOf("child")).toEqual(["b"]);
+    const imported = { ...store.getThread("child")!, origin: { hostId: "other", threadId: "source" } };
+    store.applyThreadShell("child", imported);
+    expect(store.getThread("child")?.origin).toEqual(imported.origin);
+    store.applyThreadShell("b", { ...shell("b"), parentThreadId: "child" });
+    expect(store.ancestorsOf("child")).toEqual(["b"]);
+  });
+
+  it("does not visit every thread again when tools start or stop", () => {
+    const store = new ThreadStore();
+    const read = vi.fn(() => true);
+    store.applyThreadIndex({ projects: [], sessions: [{ ...shell("one"), get interrupted() { return read(); } }] });
+    read.mockClear();
+    store.toolStarted("t", "read");
+    store.toolEnded("t");
+    store.markFailed("two");
+    expect(store.getActivity()).toMatchObject({ interruptedThreadIds: ["one"], failedThreadIds: ["two"] });
+    expect(read).not.toHaveBeenCalled();
+  });
+
   it("keeps ids and unchanged shell references stable", () => {
     const store = new ThreadStore();
     const first = [shell("one"), shell("two")];

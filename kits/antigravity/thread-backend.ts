@@ -1,3 +1,5 @@
+import { AcpRequestError } from "../_acp/client.js";
+import type { AntigravityAuthMethod } from "./profile.js";
 import {
   appendUsageTurn,
   mergeTallies,
@@ -11,14 +13,14 @@ import {
   type UsageTurn,
 } from "tau/host-extension";
 import { AcpTurnTranslator, addUsage, type AcpPromptResponse, type AcpSessionUpdate, type AcpTurnOutcome } from "../_acp/events.js";
+import { configOptionValues, type AcpConfigOption } from "../_acp/session.js";
 import type { AcpContentBlock, AcpElicitationAnswer, AcpElicitationRequest, AcpInitializeResult, AcpPermissionRequest, AcpPermissionResponse, AcpSelectOption, AcpSessionSetup } from "../_acp/session.js";
 import { modelProvider } from "../_acp/model-provider.js";
 import { promptBlocks } from "../_acp/thread.js";
 import { AcpThreadBackend, type AcpThreadBackendOptions, type AcpTurn } from "../_acp/thread-backend.js";
 import { answerElicitation, modeForLevel, permissionDialog } from "./approvals.js";
-import type { AuthorizationLink } from "./profile.js";
 import type { AntigravityRuntimeAdapter } from "./runtime-adapter.js";
-import type { AntigravitySessionRecord, AntigravitySessionStore } from "./session-store.js";
+import type { AntigravitySessionRecord, AntigravitySessionStore, AntigravityStoredModel } from "./session-store.js";
 import { usageTurnsOf } from "../_acp/session-store.js";
 
 /** What the backend needs of a live ACP session; `AntigravitySession` is the real one, tests script one. */
@@ -32,6 +34,8 @@ export interface AntigravitySessionLike {
   resumeSession(sessionId: string): Promise<AcpSessionSetup>;
   /** Clears the agent's own Google credentials; only the sign-out path uses it. */
   logout?(): Promise<void>;
+  readonly configOptions?: readonly AcpConfigOption[];
+  setConfigOption?(id: string, value: string): Promise<void>;
   modelOptions(): AcpSelectOption[];
   modeOptions(): AcpSelectOption[];
   currentModel(): string | undefined;
@@ -47,12 +51,12 @@ export interface AntigravitySessionInput {
   cwd: string;
   /** False shakes hands without signing in, for a sign-out. */
   authenticate?: boolean;
+  method?: AntigravityAuthMethod;
   /** Ends a session that is still signing in. */
   signal?: AbortSignal;
   onUpdate(update: AcpSessionUpdate): void;
   onPermission(request: AcpPermissionRequest): Promise<AcpPermissionResponse>;
   onElicitation?(request: AcpElicitationRequest): Promise<AcpElicitationAnswer>;
-  onSignIn(link: AuthorizationLink): void;
   onExit(error: Error | undefined): void;
 }
 
@@ -61,12 +65,13 @@ export interface AntigravityThreadBackendOptions extends AcpThreadBackendOptions
   store: AntigravitySessionStore;
   /** Spawns and shakes hands with the agent; the backend creates or resumes the session itself. */
   openSession(input: AntigravitySessionInput): Promise<AntigravitySessionLike>;
-  /** The link the agent wants opened for Google's sign-in. */
-  onSignIn?(link: AuthorizationLink, threadId: string): void;
+  /** Fails if signed out and changes whenever a live session must reconnect. */
+  requireLogin?(): number;
+  onLoginRequired?(revision: number): Promise<void>;
   /** Models to list before a session exists. */
-  cachedModels?(): Promise<AcpSelectOption[]>;
+  cachedModels?(): Promise<AntigravityStoredModel[]>;
   /** What the agent offers this account, reported once a session exists so the next start knows it. */
-  onModels?(models: readonly AcpSelectOption[]): void;
+  onModels?(models: readonly AntigravityStoredModel[]): void;
   projectName: string;
   branch?: string;
   /** Prices the thread's turns the way core prices every thread (API 1.12.0). */
@@ -88,9 +93,21 @@ export function antigravityUsageOrigin(record: Pick<AntigravitySessionRecord, "m
   const model = record.observedModel ?? record.model;
   return model ? { provider: antigravityModelProvider({ id: model }), model } : { provider: MODEL_PROVIDER };
 }
-const RESUME_MISSING = /(?:session|conversation)[^\n]*(?:not found|does not exist|unknown|missing|invalid|expired)|(?:no|cannot|could not)\s+(?:find\s+|load\s+|resume\s+)?(?:the\s+)?(?:session|conversation)/iu;
+const RESUME_MISSING = /\b(?:session|conversation)(?: id)?(?: ["'\w.-]+)? (?:not found|does not exist|is missing)|\b(?:unknown|missing|no such) (?:session|conversation)\b/iu;
+
+function authRequired(error: unknown): boolean {
+  return error instanceof AcpRequestError && error.code === -32000;
+}
 
 export { promptBlocks };
+
+/** agy reports the thought_level select for the selected model only. */
+function thoughtLevel(session: AntigravitySessionLike) {
+  const option = session.configOptions?.find((item) => item.category === "thought_level" && item.type === "select");
+  const values = [...new Set(configOptionValues(option).map((entry) => entry.value).filter(Boolean))];
+  const current = typeof option?.currentValue === "string" && values.includes(option.currentValue) ? option.currentValue : undefined;
+  return { option, values, current };
+}
 
 /**
  * Antigravity's complete thread owner: one ACP session per live thread,
@@ -101,18 +118,19 @@ export { promptBlocks };
 export class AntigravityThreadRuntimeBackend extends AcpThreadBackend<AntigravitySessionLike> {
   declare readonly kind: "antigravity";
   declare readonly runtimeAdapter: AntigravityRuntimeAdapter;
-  /** The sign-in reports its own trouble; a failed start needs no second notice. */
-  protected override readonly noticeOnStartFailure = false;
   private readonly agyStore: AntigravitySessionStore;
   private usage: UiThreadUsage = AcpTurnTranslator.emptyUsage();
   /** Each finished turn's tokens; `usage` is their running total. */
   private usageTurns: UsageTurn[] = [];
   private chosenModel?: string;
+  private chosenEffort?: string;
+  private readonly learned = new Map<string, string[]>();
   /** The model the thread last ran on, for the picker before a session exists. */
   private observedModel?: string;
   /** The account's models by id, so a thread can name its model without a live session. */
   private modelNames = new Map<string, string>();
   private appliedLevel?: RuntimePermissionLevel;
+  private loginRevision?: number;
 
   constructor(threadId: string, cwd: string, private readonly options: AntigravityThreadBackendOptions) {
     super(threadId, cwd, "Antigravity", "antigravity", options.store, options);
@@ -121,7 +139,7 @@ export class AntigravityThreadRuntimeBackend extends AcpThreadBackend<Antigravit
       ...this.capabilities,
       catalogWrite: {
         setModel: (_provider, id) => this.setModel(id),
-        setThinkingLevel: async () => { throw new Error("Antigravity chooses effort with the model; pick a model variant instead."); },
+        setThinkingLevel: (level) => this.setEffort(level),
       },
     };
   }
@@ -138,24 +156,45 @@ export class AntigravityThreadRuntimeBackend extends AcpThreadBackend<Antigravit
     if (record.usage) this.usage = { ...record.usage };
     this.usageTurns = usageTurnsOf(record, antigravityUsageOrigin(record));
     this.chosenModel = record.model;
+    this.chosenEffort = record.effort;
     this.observedModel = record.observedModel;
     this.rememberModels(await this.options.cachedModels?.() ?? []);
   }
 
-  private rememberModels(models: readonly AcpSelectOption[]): void {
-    for (const model of models) this.modelNames.set(model.value, model.name.trim() || model.value);
+  private rememberModels(models: readonly AntigravityStoredModel[]): void {
+    for (const model of models) {
+      this.modelNames.set(model.value, model.name.trim() || model.value);
+      if (model.efforts) this.learned.set(model.value, model.efforts);
+    }
+  }
+
+  private observe(session: AntigravitySessionLike): void {
+    if (session.closed) return;
+    // A late notification from a signed-out session must not repopulate the next account.
+    try {
+      if (this.options.requireLogin?.() !== this.loginRevision) return;
+    } catch { return; }
+    const id = session.currentModel();
+    const efforts = thoughtLevel(session).values;
+    const models = session.modelOptions().map((model) => model.value === id && session.configOptions
+      ? { ...model, efforts } : model);
+    if (!models.length) return;
+    this.rememberModels(models);
+    this.options.onModels?.(models);
   }
 
   catalogView(): ThreadCatalogView {
     const live = this.liveSession();
     const current = live?.currentModel() ?? this.chosenModel ?? this.observedModel;
     const named = live?.modelOptions().find((option) => option.value === current) ?? (current ? { name: this.modelNames.get(current) } : undefined);
+    const effort = live ? thoughtLevel(live) : undefined;
+    const levels = effort?.values ?? (current ? this.learned.get(current) : undefined) ?? [];
     const tallies = mergeTallies(this.usageTurns);
     const usage = this.options.priceUsage ? this.options.priceUsage(tallies) : unpricedUsage(tallies);
     return {
       ...(current ? { model: { provider: this.providerOf(current, named?.name), id: current, name: named?.name ?? current } } : {}),
-      thinkingLevel: "default",
-      thinkingLevels: [],
+      thinkingLevel: effort?.current ?? (this.chosenEffort && levels.includes(this.chosenEffort) ? this.chosenEffort : "default"),
+      thinkingLevels: levels.length && !live ? ["default", ...levels] : [...levels],
       allTools: [],
       ...(usage ? { usage } : {}),
       ...(this.contextUsage ? { contextUsage: { ...this.contextUsage } } : {}),
@@ -174,13 +213,42 @@ export class AntigravityThreadRuntimeBackend extends AcpThreadBackend<Antigravit
 
   private async setModel(id: string): Promise<void> {
     const live = this.liveSession();
-    if (live) await live.setModel(id);
+    const previous = live?.currentModel() ?? this.chosenModel ?? this.observedModel;
+    if (live) {
+      await live.setModel(id);
+      this.observe(live);
+    }
+    if (previous !== id) this.chosenEffort = undefined;
     this.chosenModel = id;
     await this.agyStore.setModel(this.threadId, this.cwd, id);
   }
 
+  private async setEffort(level: string): Promise<void> {
+    const live = this.liveSession();
+    const current = this.chosenModel ?? this.observedModel;
+    if (live) {
+      const { option, values } = thoughtLevel(live);
+      if (!option || !live.setConfigOption || !values.includes(level)) throw new Error("Antigravity does not offer this thinking level for the current model.");
+      await live.setConfigOption(option.id, level);
+      this.observe(live);
+    } else if (level !== "default" && (!current || !this.learned.get(current)?.includes(level))) {
+      throw new Error("Antigravity has not reported this thinking level for the selected model.");
+    }
+    this.chosenEffort = !live && level === "default" ? undefined : level;
+    await this.agyStore.setEffort(this.threadId, this.cwd, this.chosenEffort);
+  }
+
+  protected override async ensureSession(): Promise<AntigravitySessionLike> {
+    const revision = this.options.requireLogin?.();
+    const live = this.liveSession();
+    if (live && revision !== this.loginRevision) await live.close();
+    this.loginRevision = revision;
+    return super.ensureSession();
+  }
+
   protected override async beforePrompt(live: AntigravitySessionLike): Promise<void> {
     await this.applyLevel(live);
+    if (this.options.requireLogin?.() !== this.loginRevision) throw new Error("Antigravity sign-in changed. Send the message again.");
   }
 
   protected override async afterTurn(live: AntigravitySessionLike, turn: AcpTurn, outcome: AcpTurnOutcome): Promise<void> {
@@ -203,13 +271,12 @@ export class AntigravityThreadRuntimeBackend extends AcpThreadBackend<Antigravit
     session = await this.options.openSession({
       threadId: this.threadId,
       cwd: this.cwd,
-      onUpdate: (update) => this.onUpdate(update),
+      onUpdate: (update) => {
+        if (session && update.sessionUpdate === "config_option_update" && update["_meta"]?.isReplay !== true) this.observe(session);
+        this.onUpdate(update);
+      },
       onPermission: (request) => this.onPermission(request),
       onElicitation: (request) => answerElicitation(request, this.sessionAsk(session)),
-      onSignIn: (link) => {
-        this.report({ type: "notice", message: "Antigravity needs a Google sign-in. Tau opened the link in your browser; finish it there and the turn continues.", level: "info" });
-        this.options.onSignIn?.(link, this.threadId);
-      },
       onExit: (error) => this.onExit(session, error),
     });
     try {
@@ -218,7 +285,7 @@ export class AntigravityThreadRuntimeBackend extends AcpThreadBackend<Antigravit
           await session.resumeSession(record.acpSessionId);
         } catch (error) {
           const message = error instanceof Error ? error.message : String(error);
-          if (!RESUME_MISSING.test(message) && !/resum/iu.test(message)) throw error;
+          if (authRequired(error) || !RESUME_MISSING.test(message)) throw error;
           this.report({ type: "notice", message: "Antigravity no longer has this conversation; a new one starts here.", level: "warning" });
           await this.agyStore.clearAcpSession(this.threadId, this.cwd);
           await session.newSession();
@@ -230,21 +297,33 @@ export class AntigravityThreadRuntimeBackend extends AcpThreadBackend<Antigravit
         this.acpSessionId = session.sessionId;
         await this.agyStore.setAcpSession(this.threadId, this.cwd, session.sessionId);
       }
-      const models = session.modelOptions();
-      if (models.length > 0) {
-        this.rememberModels(models);
-        this.options.onModels?.(models);
-      }
+      this.observe(session);
       const running = session.currentModel();
       if (running && running !== this.observedModel) {
         this.observedModel = running;
         await this.agyStore.setObservedModel(this.threadId, this.cwd, running);
       }
-      if (this.chosenModel && session.modelOptions().some((option) => option.value === this.chosenModel)) await session.setModel(this.chosenModel);
+      if (this.chosenModel && session.modelOptions().some((option) => option.value === this.chosenModel)) {
+        await session.setModel(this.chosenModel);
+        this.observe(session);
+      }
+      if (this.chosenEffort) {
+        const { option, values } = thoughtLevel(session);
+        if (session.currentModel() === (this.chosenModel ?? record.observedModel) && option && session.setConfigOption && values.includes(this.chosenEffort)) {
+          await session.setConfigOption(option.id, this.chosenEffort);
+        } else {
+          this.chosenEffort = undefined;
+          await this.agyStore.setEffort(this.threadId, this.cwd, undefined);
+        }
+      }
       this.appliedLevel = undefined;
       await this.applyLevel(session);
     } catch (error) {
       await session.close().catch(() => undefined);
+      if (authRequired(error)) {
+        if (this.loginRevision !== undefined) await this.options.onLoginRequired?.(this.loginRevision);
+        throw new Error("Sign in to Antigravity again in Settings → Runtimes. Your conversation is still saved.", { cause: error });
+      }
       throw error;
     }
     return session;

@@ -207,6 +207,15 @@ describe("Codex host half", () => {
     // npm and, for a cask, Homebrew are each asked once a day, not once per question.
     expect(fetch).toHaveBeenCalledTimes(2);
     expect(fetch.mock.calls.map((call: unknown[]) => String(call[0]))).toEqual(["https://registry.npmjs.org/@openai/codex/latest", "https://formulae.brew.sh/api/cask/codex.json"]);
+    const checkedSince = Date.now() + 1000;
+    const clock = vi.spyOn(Date, "now").mockReturnValue(checkedSince);
+    try {
+      fetch.mockImplementation(async () => Response.json({ version: "0.156.0" }));
+      await expect(provider.maintenance!({ checkedSince })).resolves.toMatchObject({ latest: "0.156.0" });
+      await provider.maintenance!({ checkedSince });
+      await expect(provider.version!()).resolves.toMatchObject({ latest: "0.156.0" });
+      expect(fetch).toHaveBeenCalledTimes(4);
+    } finally { clock.mockRestore(); }
   });
 
   it("reads the CLI again on recheck and registers its backend anew, so core asks the version too", async () => {
@@ -444,6 +453,17 @@ describe("Codex host half", () => {
     await expect(old.provider.version!()).resolves.toMatchObject({ compatibility: { status: "broken", recommendedVersion: "0.154.0" } });
   });
 
+  it("bypasses the account probe cache on Refresh models without starting a thread", async () => {
+    const { provider, launches } = await harness();
+    await provider.newThreadCatalog!();
+    const count = launches.length;
+    await provider.newThreadCatalog!();
+    expect(launches).toHaveLength(count);
+    await provider.newThreadCatalog!({ fresh: true });
+    expect(launches).toHaveLength(count + 1);
+    expect(launches.at(-1)?.threadId).toBeUndefined();
+  });
+
   it("offers a draft the account's models, starting on the home's config.toml model and effort", async () => {
     const { provider, root } = await harness();
     await mkdir(join(root, "home"), { recursive: true });
@@ -485,6 +505,7 @@ describe("Codex host half", () => {
       thinkingLevels: { a: ["default (low)", "low"], b: ["default", "high"] },
     });
     expect(codexNewThreadCatalog(models, { model: "gone" }).model?.id).toBe("b");
+    expect(codexNewThreadCatalog([{ ...models[0]!, upgrade: "b" }, models[1]!], {}).models[0]?.upgrade).toBe("b");
     expect(codexNewThreadCatalog([], {})).toEqual({ models: [], thinkingLevels: {} });
     expect(codexNewThreadCatalog(models, {}, "api-key").models[0]).toMatchObject({ billing: "api-key" });
   });

@@ -9,6 +9,7 @@ import { ensureWorktree } from "./workspace-worktrees.js";
 import { resolveDefaultBaseRef } from "./git-refs.js";
 import { type GitRunner } from "./git-command.js";
 import type { UiWorktreeRemoval } from "./protocol.js";
+import { checkoutOperation, hasSubmoduleFiles } from "./checkout-state.js";
 import { parseWorktrees } from "./worktree-layout.js";
 import {
   EMPTY_POLICY,
@@ -413,6 +414,8 @@ export class WorktreeStorage {
       const requestDiffers = request?.state === "merged" && !requestFits;
       const headAt = Number((await git(entry.path, ["log", "-1", "--format=%ct"]).catch(() => "")).trim()) * 1000;
       const sessionTimes = await Promise.all(inside.map(async (thread) => Math.max(thread.modifiedAt ?? 0, (await modifiedAt(thread.path)) ?? 0)));
+      const gitOperation = await checkoutOperation(entry.path, git);
+      const submoduleFiles = await hasSubmoduleFiles(entry.path, (cwd, args) => git(cwd, args, 64 * 1024 * 1024));
       const lastActivityAt = Math.max(entry.createdAt, Number.isFinite(headAt) ? headAt : 0, ...sessionTimes.map((time) => time ?? 0));
       return {
         ...base,
@@ -425,6 +428,8 @@ export class WorktreeStorage {
         unpushedCommits,
         commitsBeyondBase,
         integrated,
+        ...(gitOperation ? { gitOperation } : {}),
+        ...(submoduleFiles ? { submoduleFiles } : {}),
         ...(requestMerged ? { requestMerged } : {}),
         ...(requestDiffers ? { requestDiffers } : {}),
         lastActivityAt,
@@ -438,6 +443,8 @@ export class WorktreeStorage {
   /** The picker also inspects linked worktrees created outside Tau. */
   async previewRemoval(repository: string, path: string): Promise<UiWorktreeRemoval> {
     const facts = await this.inspect({ repository, path, createdAt: 0 }, await this.options.sessions());
+    if (facts.gitOperation) throw new HostCommandError(REFUSALS["git-operation"]);
+    if (facts.submoduleFiles) throw new HostCommandError(REFUSALS["submodule-files"]);
     if (facts.inspectionError) throw new HostCommandError(facts.inspectionError);
     if (!facts.exists || !facts.linked) throw new HostCommandError("Only an existing linked worktree can be removed.");
     return {
@@ -643,6 +650,8 @@ export class WorktreeStorage {
 const REFUSALS: Record<string, string> = {
   "not-recorded": "Tau did not make this worktree, so it is not removed from here.",
   missing: "The worktree's folder is already gone.",
+  "git-operation": "Finish the Git operation in this worktree before removing it.",
+  "submodule-files": "This worktree contains submodule files. Move them out or deinitialize the submodule before removal.",
   "inspection-failed": "Git could not read this worktree; it is left alone.",
   "outside-worktrees-dir": "This worktree lies outside the repository's worktrees folder; it is left alone.",
   "not-linked": "This is not a linked worktree of its repository; it is left alone.",

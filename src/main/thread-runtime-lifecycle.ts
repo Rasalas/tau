@@ -107,6 +107,7 @@ export interface ThreadRuntimeLifecyclePort {
   logRuntimePhase(phase: string, startedAt: number, reason: string, cwd: string): void;
   log(label: string, detail?: string): void;
   /** A thread's tallies priced as the host prices every thread. */
+  catalogChanged?(kind: ThreadBackendKind, threadId: string): void;
   priceUsage(tallies: readonly UsageTally[]): UiThreadUsage | undefined;
   /** What a folder's commands may reach. */
   executionPolicy(cwd: string): Promise<HostExecutionPolicy>;
@@ -272,6 +273,9 @@ export class ThreadRuntimeLifecycle {
           thread.adapterMessages = [...thread.adapterMessages, message];
           this.port.emitMessage(threadId, message);
         }
+      },
+      onCatalogChanged: () => {
+        if (owned && !this.discarded.has(owned) && this.port.currentRuntime(threadId) === owned) this.port.catalogChanged?.(kind, threadId);
       },
       onEvent: (event) => {
         if (owned && (this.discarded.has(owned) || this.port.currentRuntime(threadId) && this.port.currentRuntime(threadId) !== owned)) return;

@@ -2,6 +2,7 @@ import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { isWorkspaceRelativePath } from "tau/host-extension";
+import { abortOwnMerge, requireIdleCheckout } from "./checkout-state.js";
 import { runGitCommand } from "./git-command.js";
 
 /*
@@ -130,12 +131,12 @@ export async function mergeBranch(cwd: string, branch: string): Promise<MergeBra
   const into = (await git(cwd, ["symbolic-ref", "--quiet", "--short", "HEAD"]).catch(() => "")).trim();
   if (!into) throw new Error("This checkout is not on a branch; check one out first.");
   if (await ok(cwd, ["merge-base", "--is-ancestor", commit, "HEAD"])) return { alreadyMerged: true, commit: (await git(cwd, ["rev-parse", "HEAD"])).trim(), into };
+  await requireIdleCheckout(cwd, git);
   try {
     await git(cwd, ["merge", "--no-ff", "--no-edit", "-m", `Merge branch '${branch}'`, `refs/heads/${branch}`]);
   } catch (error) {
-    if (!(await ok(cwd, ["rev-parse", "--verify", "--quiet", "MERGE_HEAD"]))) throw new Error(`Git did not merge ${branch}: ${lastLine(error)}`, { cause: error });
     const conflicts = (await git(cwd, ["diff", "--name-only", "--diff-filter=U", "-z"]).catch(() => "")).split("\0").filter(Boolean);
-    await git(cwd, ["merge", "--abort"]).catch(() => undefined);
+    if (!await abortOwnMerge(cwd, commit, git)) throw new Error(`Git did not merge ${branch}: ${lastLine(error)}`, { cause: error });
     throw new Error(`Merging ${branch} into ${into} conflicts in ${conflicts.join(", ") || "some files"}; nothing was changed. Merge it by hand or ask the agent.`, { cause: error });
   }
   return { alreadyMerged: false, commit: (await git(cwd, ["rev-parse", "HEAD"])).trim(), into };

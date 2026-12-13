@@ -13,6 +13,7 @@ describe("how a file is drawn", () => {
     expect(fileViewKind("assets/logo.svg")).toBe("image");
     expect(fileViewKind("a/b/clip.mov")).toBe("video");
     expect(fileViewKind("sound.m4a")).toBe("audio");
+    expect(fileViewKind("macros/aclocal.m4")).toBe("text");
     expect(fileViewKind("src/index.ts")).toBe("text");
     expect(fileViewKind("Makefile")).toBe("text");
     expect(fileViewKind(".png")).toBe("text");

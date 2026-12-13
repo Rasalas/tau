@@ -46,6 +46,12 @@ describe("offerings", () => {
     expect(sortOfferings(all, "newest").slice(0, 2).map((entry) => entry.key)).toEqual(["openai/gpt-5.6-sol", "openai/gpt-5.6-luna"]);
   });
 
+  it("uses the time a runtime added undated models without inventing release dates", () => {
+    const first = offering("pi", { ...unpriced.model, id: "first", availableSince: 1000 });
+    const next = offering("pi", { ...unpriced.model, id: "next", availableSince: 2000 });
+    expect(sortOfferings([first, unpriced, next, sol], "newest")).toEqual([sol, next, first, unpriced]);
+  });
+
   it("finds a model by any word of its name, id, provider or runtime, and nothing that lacks one", () => {
     expect(searchScore(lunaPi, "luna")).toBeDefined();
     expect(searchScore(lunaPi, " _ ")).toBe(0);
@@ -60,6 +66,15 @@ describe("offerings", () => {
     // A name beats an id, a whole word a part of one.
     expect(searchScore(mini, "o4-mini")!).toBeLessThan(searchScore(flash, "flash")! + 1);
     expect(searchScore(sol, "sol")!).toBeLessThan(searchScore(lunaPi, "lun")! + 10);
+  });
+
+  it("searches runtime aliases and accented names and prefers recent releases without moving user pins", () => {
+    const fresh = offering("antigravity", { provider: "openai", id: "cafe", name: "Café", releasedAt: "2026-10-10" });
+    expect(searchScore(fresh, "cafe agy")).toBeDefined();
+    expect(searchOfferings([...all, fresh], "openai", "relevance", undefined, "pi")[0]).toBe(fresh);
+    const list = [mini.model, lunaPi.model, fresh.model, sol.model];
+    expect([...orderedPositions(list, [mini.key]).keys()]).toEqual([mini.key, "openai/cafe", sol.key, lunaPi.key]);
+    expect(modelFamily({ id: "acme/cafe-2026-10-10" })).toBe("cafe");
   });
 
   it("groups search results by model, one row per offering, best group first", () => {
@@ -145,6 +160,10 @@ describe("models across runtimes (K142)", () => {
     const wide = { provider: "anthropic", id: "claude-opus-5-5[1m]", name: "Opus 1M" };
     expect(contextChoices([base, wide], base).map((choice) => [choice.model.id, choice.tokens])).toEqual([["claude-opus-5-5", 0], ["claude-opus-5-5[1m]", 1_000_000]]);
     expect(contextChoices([base], base)).toEqual([]);
+    expect(contextChoices([base, wide], base, [{ ...base, contextWindow: 200_000 }, { ...wide, contextWindow: 999_000 }])
+      .map((choice) => choice.tokens)).toEqual([200_000, 999_000]);
+    expect(contextChoices([base, { ...wide, id: "another/" + wide.id }], base)).toEqual([]);
+    expect(contextChoices([base, { ...base, id: "unrelated" }], base, [wide])).toEqual([]);
   });
 
   it("carries a thinking level over, or the next lower one the new model has", () => {

@@ -411,7 +411,8 @@ export const workspaceExtension: DesktopExtension = {
         if (control) control.click();
         else app.notify("The composer shows no such control here.");
       } });
-      context.registerKeybinding({ keys, commandId: id, when: "!terminalFocus" });
+      // The focused thread search uses Mod+Shift+G for the previous result.
+      context.registerKeybinding({ keys, commandId: id, when: id === "composer.branch" ? "!terminalFocus && !threadFindFocus" : "!terminalFocus" });
     }
     // The header's Commit as a command; no chord, since ⇧⌘C is T3 Code's and VS Code's (K159).
     context.registerCommand({ id: "workspace.commit", label: "Commit…", group: "Thread", access: "write", run: () => store.openReview(undefined, false) });

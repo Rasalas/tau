@@ -28,7 +28,7 @@ const solCodex = { provider: "openai", id: "gpt-5.6-sol", name: "GPT-5.6-Sol", b
 const backends: UiRuntimeBackend[] = [
   { kind: "pi", label: "Pi" },
   { kind: "claude-code", label: "Claude Code", homeProviders: ["anthropic"] },
-  { kind: "antigravity", label: "Antigravity" },
+  { kind: "antigravity", label: "Antigravity", homeProviders: ["google"] },
   { kind: "codex", label: "Codex", homeProviders: ["openai"] },
 ];
 const cached = (entries: Array<[string, RuntimeCatalogEntry]>) => new Map(entries);
@@ -181,6 +181,32 @@ describe("ModelPicker (K142 B: model first)", () => {
     expect(onOpenSettings).toHaveBeenCalledWith("claude-code", "runtime");
   });
 
+  it.each([
+    ["AGY", "not-installed", "Install Antigravity…"],
+    ["Gemini", "sign-in-required", "Sign in to Antigravity…"],
+  ] as const)("offers the right setup step for %s when there is no model", (query, reason, action) => {
+    const onOpenSettings = vi.fn();
+    const select = renderPicker({ runtimeBackends: backends, catalogs: cached([["antigravity", { status: "unavailable", reason }]]), onOpenSettings });
+    fireEvent.change(search(), { target: { value: query } });
+    expect(screen.getByRole("button", { name: action })).toBeDefined();
+    expect(search().getAttribute("aria-expanded")).toBe("false");
+    expect(search().getAttribute("aria-describedby")).toBe(screen.getByRole("status").id);
+    fireEvent.keyDown(search(), { key: "Enter" });
+    expect(onOpenSettings).toHaveBeenCalledWith("antigravity", "runtime");
+    expect(select).not.toHaveBeenCalled();
+  });
+
+  it("keeps matching models ahead of setup and offers the provider form for an unknown name", async () => {
+    renderPicker({ runtimeBackends: backends, catalogs: cached([notInstalled]), onOpenSettings: vi.fn() });
+    fireEvent.change(search(), { target: { value: "Claude" } });
+    expect(screen.queryByRole("button", { name: "Install Claude Code…" })).toBeNull();
+    expect(optionNames().length).toBeGreaterThan(0);
+    fireEvent.change(search(), { target: { value: "not-a-provider" } });
+    expect(screen.getByRole("button", { name: "Add model provider…" })).toBeDefined();
+    fireEvent.keyDown(search(), { key: "Enter" });
+    expect(await screen.findByRole("dialog", { name: "Add model provider" })).toBeDefined();
+  });
+
   it("searches every provider and runtime at once, one row per model", () => {
     renderPicker({ runtime: "pi", runtimeBackends: backends, onSelectRuntime: vi.fn(), catalogs: cached([codexReady()]) });
     fireEvent.change(search(), { target: { value: "sol" } });
@@ -234,8 +260,70 @@ describe("ModelPicker (K142 B: model first)", () => {
     expect(screen.queryByText("Plan", { selector: ".model-badge" })).toBeNull();
   });
 
+  it("isolates custom names and closes on Escape when a star has focus", () => {
+    const preferences = new PreferencesStore();
+    const onClose = vi.fn();
+    preferences.setModelPreferences("pi", { names: { "anthropic/claude-fable-5-1": "تجربة 5.1" } });
+    renderPicker({ preferences, onClose, activeKey: "anthropic/claude-fable-5-1" });
+    expect(screen.getByText("تجربة 5.1").getAttribute("dir")).toBe("auto");
+    const star = screen.getByRole("button", { name: /Pin تجربة/u });
+    star.focus();
+    fireEvent.keyDown(star, { key: "Escape" });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
+  it("shows new releases across runtimes and keeps the original selection until a user chooses one", () => {
+    const today = new Date().toISOString().slice(0, 10);
+    const yesterday = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+    const onSelect = renderPicker({
+      activeKey: "anthropic/claude-opus-5", list: [{ ...models[0]!, releasedAt: yesterday }, models[1]!],
+      runtimeBackends: backends, catalogs: cached([codexReady([{ ...solCodex, releasedAt: today }])]),
+    });
+    fireEvent.click(railButton("New releases"));
+    expect(optionNames()).toEqual([expect.stringContaining(today), expect.stringContaining(yesterday)]);
+    expect(document.querySelector("time")?.dateTime).toBe(today);
+    expect(onSelect).not.toHaveBeenCalled();
+  });
+
+  it.each([false, true])("shows a matching CLI update when a new model is missing (phone %s)", (phone) => {
+    const width = Object.getOwnPropertyDescriptor(window, "innerWidth");
+    const profile = document.body.dataset.profile;
+    if (phone) {
+      document.body.dataset.profile = "compact";
+      Object.defineProperty(window, "innerWidth", { configurable: true, value: 390 });
+    }
+    try {
+      const version = { tool: "codex", installed: "1.2.0", latest: "1.3.0", updateCommand: "brew upgrade codex" };
+      renderPicker({ runtimeBackends: backends.map((backend) => backend.kind === "codex" ? { ...backend, version } : backend),
+        catalogs: cached([codexReady()]) });
+      const input = phone ? screen.getByRole("textbox", { name: "Find a model" }) : search();
+      fireEvent.change(input, { target: { value: "GPT-9.2 Astra" } });
+      expect(screen.getByText(/New models may require a CLI update/u).textContent).toContain("brew upgrade codex");
+      fireEvent.change(input, { target: { value: "Gemini 9.2 Pro" } });
+      expect(screen.queryByText(/New models may require/u)).toBeNull();
+    } finally {
+      cleanup();
+      if (width) Object.defineProperty(window, "innerWidth", width);
+      if (profile === undefined) delete document.body.dataset.profile;
+      else document.body.dataset.profile = profile;
+    }
+  });
+
+  it("shows a real display name in place of a raw id and reports offline data on manual refresh", async () => {
+    const runtimeTools = vi.fn(async () => ({ tools: [], log: [], modelCatalog: { state: "offline" } }));
+    setHostClient({ runtimeTools } as unknown as HostClient);
+    try {
+      renderPicker({ runtime: "codex", catalogRuntime: "codex", runtimeBackends: backends,
+        list: [{ ...solCodex, name: solCodex.id }], catalogs: cached([codexReady()]) });
+      expect(screen.getByText(solCodex.name)).toBeTruthy();
+      fireEvent.change(search(), { target: { value: "nonexistent model" } });
+      fireEvent.click(screen.getByRole("button", { name: "Refresh models" }));
+      expect(await screen.findByText(/Using local data/u)).toBeTruthy();
+    } finally { setHostClient(undefined); }
+  });
+
   it("folds a maker's legacy models behind one row and badges the newest", () => {
-    renderPicker();
+    renderPicker({ list: models.map((model, index) => index === 0 ? { ...model, releasedAt: new Date().toISOString().slice(0, 10) } : model) });
     fireEvent.click(railButton("Anthropic"));
     expect(screen.getByText("NEW")).toBeTruthy();
     expect(screen.queryByText("Claude Opus 4.1")).toBeNull();
@@ -358,6 +446,47 @@ describe("touch model display names", () => {
 });
 
 describe("where the picker opens", () => {
+  it("keeps refresh in reach on a phone and filters recent models across accounts without switching", async () => {
+    const width = Object.getOwnPropertyDescriptor(window, "innerWidth");
+    const profile = document.body.dataset.profile;
+    document.body.dataset.profile = "compact";
+    Object.defineProperty(window, "innerWidth", { configurable: true, value: 390 });
+    const runtimeTools = vi.fn(async () => ({ tools: [], log: [], modelCatalog: { state: "offline" } }));
+    setHostClient({ runtimeTools } as unknown as HostClient);
+    try {
+      const today = new Date().toISOString().slice(0, 10);
+      const yesterday = new Date(Date.now() - 86_400_000).toISOString().slice(0, 10);
+      const newest = { ...models[0]!, releasedAt: today };
+      const onSelect = renderPicker({ activeKey: "anthropic/claude-opus-5", list: [newest, models[1]!],
+        runtimeBackends: backends, catalogs: cached([codexReady([{ ...solCodex, releasedAt: yesterday }])]) });
+      const refresh = await screen.findByRole("button", { name: "Refresh models" });
+      expect(refresh.compareDocumentPosition(screen.getAllByRole("radio")[0]!) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+      const releases = screen.getByRole("button", { name: "New releases" });
+      fireEvent.click(releases);
+      const recent = within(screen.getByRole("radiogroup", { name: "New releases" }));
+      expect(recent.getAllByRole("radio").map((row) => row.getAttribute("aria-label"))).toEqual([
+        expect.stringContaining("Claude Fable 5.1, Pi · Anthropic · Plan, released " + today),
+        expect.stringContaining("Codex · OpenAI · Plan, released " + yesterday),
+      ]);
+      fireEvent.click(recent.getByRole("button", { name: "Favourite Claude Fable 5.1" }));
+      fireEvent.click(screen.getByRole("button", { name: "Show favourite models" }));
+      expect(recent.getAllByRole("radio")).toHaveLength(1);
+      fireEvent.click(refresh);
+      expect(await screen.findByText(/Using local data/u)).toBeTruthy();
+      expect(runtimeTools).toHaveBeenCalledExactlyOnceWith("refresh");
+      expect(releases.getAttribute("aria-pressed")).toBe("true");
+      expect(onSelect).not.toHaveBeenCalled();
+      fireEvent.click(recent.getByRole("radio"));
+      expect(onSelect).toHaveBeenCalledExactlyOnceWith(newest);
+    } finally {
+      setHostClient(undefined);
+      cleanup();
+      if (width) Object.defineProperty(window, "innerWidth", width);
+      if (profile === undefined) delete document.body.dataset.profile;
+      else document.body.dataset.profile = profile;
+    }
+  });
+
   it("keeps the tablet picker as a popover and switches to a sheet in a narrow window, with Back and the thinking row", () => {
     const width = Object.getOwnPropertyDescriptor(window, "innerWidth");
     const profile = document.body.dataset.profile;

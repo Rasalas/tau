@@ -9,7 +9,7 @@ export interface CliCall {
 export const GITHUB_VIEW_FIELDS = [
   "id", "number", "title", "body", "url", "state", "isDraft", "author", "createdAt", "updatedAt", "mergedAt", "closedAt",
   "baseRefName", "headRefName", "headRefOid", "headRepository", "headRepositoryOwner", "additions", "deletions", "changedFiles", "labels", "reviewRequests",
-  "latestReviews", "reviews", "comments", "commits", "statusCheckRollup", "autoMergeRequest",
+  "reviewDecision", "latestReviews", "reviews", "comments", "commits", "statusCheckRollup", "autoMergeRequest",
 ].join(",");
 
 /**
@@ -38,6 +38,7 @@ export const GITHUB_THREADS_QUERY = `query($owner: String!, $name: String!, $num
 const AUTHORS_QUERY = `query($owner: String!, $name: String!, $number: Int!) {
   viewer { login }
   repository(owner: $owner, name: $name) {
+    viewerPermission
     pullRequest(number: $number) {
       id state maintainerCanModify viewerCanUpdate author { login }
       headRepository { nameWithOwner owner { __typename login } }

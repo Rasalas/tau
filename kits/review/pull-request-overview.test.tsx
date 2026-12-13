@@ -27,6 +27,32 @@ const handle = (): StageTabHandle => ({ id: "ext:review.pull-requests", setTitle
 const actions = () => ({ openExternal: vi.fn(), notify: vi.fn() }) as unknown as WorkbenchActions;
 
 describe("the Pull Requests page", () => {
+  it("opens pasted requests outside the first page, preserving ordinary searches and matching the right workspace", async () => {
+    const client = listClient(() => ({ service: "github", host: "github.com", repo: "cli/cli", entries: rows.slice(0, 1), truncated: true, limit: 100 }));
+    const open = vi.fn();
+    const app = actions();
+    render(<PullRequestListView params={{ workspace: "/cli" }} handle={handle()} actions={app} client={client} open={open} />);
+    await screen.findByRole("button", { name: /^#/u });
+    const field = screen.getByRole("searchbox") as HTMLInputElement;
+    const paste = (value: string) => fireEvent.paste(field, { clipboardData: { getData: () => value } });
+    expect(paste(" https://github.com/cli/cli/pull/456/checks?private=1#test ")).toBe(false);
+    expect(open).toHaveBeenCalledWith({ ref: expect.objectContaining({ url: "https://github.com/cli/cli/pull/456", number: 456 }) }, "/cli", "checks");
+    expect(paste("label:bug")).toBe(true);
+    expect(paste("https://example.org/o/n/pull/7")).toBe(false);
+    expect(app.notify).toHaveBeenCalled();
+    for (const text of ["https://github.com/o/n/pull/0", "https://a@github.com/o/n/pull/15", "https://dev.azure.com/org/proj/_git/%XX/pullrequest/2", "https://github.com/o/n/pull/7 foo"]) expect(paste(text)).toBe(true);
+    fireEvent.change(field, { target: { value: "bug" } });
+    expect(paste("https://github.com/cli/cli/pull/1")).toBe(true);
+    expect(open).toHaveBeenCalledTimes(1);
+    fireEvent.change(field, { target: { value: "https://gitlab.com/group/team/app/-/merge_requests/9" } });
+    fireEvent.keyDown(field, { key: "Enter", isComposing: true });
+    expect(open).toHaveBeenCalledTimes(1);
+    fireEvent.keyDown(field, { key: "Enter" });
+    expect(open).toHaveBeenLastCalledWith({ ref: expect.objectContaining({ repo: "group/team/app", number: 9 }) }, undefined);
+    expect(field.value).toBe("");
+    expect(client.list).toHaveBeenCalledTimes(1);
+  });
+
   it("keeps a thread's tab to its project and leads to Reviews' Remote tab for the rest", async () => {
     const client = listClient(() => ({ service: "github", host: "github.com", repo: "cli/cli", entries: rows.slice(0, 1), truncated: false, limit: 100 }));
     const openPage = vi.fn();

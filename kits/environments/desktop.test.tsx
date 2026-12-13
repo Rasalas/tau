@@ -429,7 +429,9 @@ describe("the title bar", () => {
     const there = fakeEnvironments({ shown: "studio", environments: [laptop, studio], secureStorage: true });
     const There = createShownMachine(there.environments);
     render(<There actions={fakeActions()} />);
-    fireEvent.click(screen.getByRole("button", { name: "Showing studio" }));
+    const shown = screen.getByRole("button", { name: "Showing studio" });
+    expect(shown.querySelector("span")?.getAttribute("dir")).toBe("auto");
+    fireEvent.click(shown);
     fireEvent.click(screen.getByRole("menuitem", { name: /Back to laptop/u }));
     expect(there.environments.showLocal).toHaveBeenCalledTimes(1);
   });

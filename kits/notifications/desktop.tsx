@@ -364,7 +364,10 @@ const notifications: DesktopExtension = {
     context.registerSettingsPage({ ...page,
       profiles: ["compact"],
       useSummary: () => useSyncExternalStore(preferences.subscribe, () => eventsSummary(preferences)),
-      Component: () => <div className="settings-page notifications-settings"><NotifyWhen preferences={preferences} /></div>,
+      Component: ({ onNotify }) => <div className="settings-page notifications-settings">
+        <NotifyWhen preferences={preferences} />
+        <SettingsPageSections page="notifications.settings" onNotify={onNotify} />
+      </div>,
     });
     return () => coordinator.dispose();
   },

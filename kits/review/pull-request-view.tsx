@@ -406,7 +406,7 @@ export function PullRequestView({ params, handle, actions, client, chips, rows, 
           <span className="pr-tab-context">
             <span title="Comments"><MessageSquare size={11} aria-hidden="true" /> {data.threads || data.threadsError ? counts.comments : "…"}</span>
             <span title="Commits">{counts.commits} {counts.commits === 1 ? "commit" : "commits"}</span>
-            <span title="Approvals"><Check size={11} aria-hidden="true" /> {counts.approvals}</span>
+            <span title="Individual approvals"><Check size={11} aria-hidden="true" /> {counts.approvals}</span>
             <CommentFilterMenu filter={filter} hidden={timelineView.hidden} onChange={onFilter} />
             <button className="text-button" onClick={() => setOldestFirst(!oldestFirst)}>{oldestFirst ? "Oldest first" : "Newest first"}</button>
           </span>
@@ -505,6 +505,7 @@ export function PullRequestView({ params, handle, actions, client, chips, rows, 
       {composing && (writes.comment || writes.review) ? (
         <ReviewComposer
           service={params.service}
+          approvalAdvisory={detail.approvalAdvisory === true}
           events={capabilities.reviewEvents}
           pending={pending}
           onRemovePending={(id) => shared.pending.remove(params.url, id)}

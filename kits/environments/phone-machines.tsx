@@ -36,7 +36,7 @@ export function createPhoneMachinesPage(environments: PlatformEnvironments, agen
           const projects = machine.projects.map((project) => project.name).join(", ");
           const body = <>
             <MachineIcon environment={machine} size={18} />
-            <span><strong>{machine.name}</strong><small>{runOnDetail(machine, Date.now())}{paired.has(machine.id) || !via ? "" : ` · through ${via}`}{projects ? ` · ${projects}` : ""}</small></span>
+            <span><strong dir="auto">{machine.name}</strong><small>{runOnDetail(machine, Date.now())}{paired.has(machine.id) || !via ? "" : ` · through ${via}`}{projects ? ` · ${projects}` : ""}</small></span>
             <i className={`machine-dot ${machine.status}`} aria-hidden="true" />
           </>;
           // The phone holds no key there: new threads reach it through Run on.

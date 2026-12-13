@@ -128,6 +128,8 @@ export interface WorktreeFacts {
   lastActivityAt: number;
   /** Latest settlement, only when every remaining thread is settled. */
   settledAt?: number;
+  gitOperation?: string;
+  submoduleFiles?: boolean;
   inspectionError?: string;
 }
 
@@ -147,6 +149,8 @@ export function evaluateWorktree(facts: WorktreeFacts, rules: WorktreeCleanupRul
   const blockers: CleanupBlocker[] = [];
   if (!facts.recorded) blockers.push("not-recorded");
   if (!facts.exists) blockers.push("missing");
+  if (facts.gitOperation) blockers.push("git-operation");
+  if (facts.submoduleFiles) blockers.push("submodule-files");
   if (facts.inspectionError) blockers.push("inspection-failed");
   if (!facts.insideWorktreesDir) blockers.push("outside-worktrees-dir");
   if (!facts.linked) blockers.push("not-linked");

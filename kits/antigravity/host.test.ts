@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { HostExtension, HostMcpConnection, HostRuntimeBackendProvider, RuntimeSessionInfo } from "tau/host-extension";
 import { activateHostKit } from "../../src/main/test-support/host-kit-harness.js";
+import { AcpRequestError } from "../_acp/client.js";
 import createAntigravityHostExtension from "./host.js";
 import { profileTokenPath } from "./profile.js";
 import { AntigravitySessionStore } from "./session-store.js";
@@ -21,13 +22,11 @@ async function harness(installed: boolean, customModels?: string) {
   const geminiDir = join(directory, "gemini");
   await mkdir(join(geminiDir, "config", "skills"), { recursive: true });
   await writeFile(join(geminiDir, "settings.json"), JSON.stringify({ mcpServers: { pencil: { command: "/opt/pencil" } } }));
-  const binary = join(directory, "bin", "agy_acp_server.par");
+  const binary = join(directory, "bin", "agy");
   if (installed) {
     await mkdir(join(directory, "bin"), { recursive: true });
-    await writeFile(binary, "#!/bin/sh\n", { mode: 0o755 });
-    await writeFile(join(directory, "bin", "localharness_external"), "#!/bin/sh\n", { mode: 0o755 });
+    await writeFile(binary, "#!/bin/sh\necho 1.5.29\n", { mode: 0o755 });
     await chmod(binary, 0o755);
-    await chmod(join(directory, "bin", "localharness_external"), 0o755);
   }
   const backends: HostRuntimeBackendProvider[] = [];
   const published: Array<{ name: string; payload: unknown }> = [];
@@ -52,7 +51,13 @@ async function harness(installed: boolean, customModels?: string) {
     registerRuntimeBackend: (provider) => { backends.push(provider); return () => undefined; },
     mcp: { registerTools: () => () => undefined, gate: () => () => undefined, connect: async (thread) => { connected.push(thread); return TAU_SERVER; } },
   }, (event) => { if (event.type === "extension-event") published.push({ name: event.name, payload: event.payload }); });
-  return { registry, backends, openSession, published, directory, geminiDir, loggedOut, connected };
+  const signIn = async () => {
+    const token = profileTokenPath(join(directory, "state", "tau.antigravity"));
+    await mkdir(join(token, ".."), { recursive: true });
+    await writeFile(token, "{}");
+    return token;
+  };
+  return { registry, backends, openSession, published, directory, geminiDir, loggedOut, connected, signIn };
 }
 
 describe("Antigravity host half", () => {
@@ -86,11 +91,10 @@ describe("Antigravity host half", () => {
     await expect(pinned.registry.invoke("tau.antigravity", "status")).resolves.toMatchObject({ commandSource: "env", source: "override" });
 
     const own = await harness(false);
-    await expect(own.registry.invoke("tau.antigravity", "set-command", { command: join(own.directory, "missing", "agy_acp_server.par") })).rejects.toThrow("missing or not executable");
+    await expect(own.registry.invoke("tau.antigravity", "set-command", { command: join(own.directory, "missing", "agy") })).rejects.toThrow("missing or not executable");
     await mkdir(join(own.directory, "bin"), { recursive: true });
-    const binary = join(own.directory, "bin", "agy_acp_server.par");
-    await writeFile(binary, "#!/bin/sh\n", { mode: 0o755 });
-    await writeFile(join(own.directory, "bin", "localharness_external"), "#!/bin/sh\n", { mode: 0o755 });
+    const binary = join(own.directory, "bin", "agy");
+    await writeFile(binary, "#!/bin/sh\necho 1.5.29\n", { mode: 0o755 });
     await expect(own.registry.invoke("tau.antigravity", "set-command", { command: binary })).resolves.toEqual({ command: binary });
     await expect(own.registry.invoke("tau.antigravity", "status")).resolves.toMatchObject({ installed: true, source: "override", command: binary, commandSource: "setting" });
   });
@@ -105,7 +109,8 @@ describe("Antigravity host half", () => {
   });
 
   it("registers its backend with a label and Google as the model provider, and opens threads through the seam", async () => {
-    const { backends, openSession, registry } = await harness(true);
+    const { backends, openSession, registry, signIn } = await harness(true);
+    await signIn();
     const [provider] = backends;
     expect(provider).toMatchObject({ kind: "antigravity", label: "Antigravity", modelProvider: "google", homeProviders: ["google"], ownPlan: true });
     expect(provider?.adapter.capabilities).toEqual({ skillInvocationDialect: "antigravity", ownsModelSelection: false, interactiveApprovals: true, fileAttachments: true });
@@ -114,11 +119,45 @@ describe("Antigravity host half", () => {
     expect(openSession).toHaveBeenCalledTimes(1);
     expect((openSession.mock.calls as unknown as Array<[unknown]>)[0]![0]).toMatchObject({ threadId: "thread-1", cwd: "/repo", executable: { source: "override" } });
     expect((await provider!.listThreads()).map((thread) => [thread.threadId, thread.model])).toEqual([["thread-1", { provider: "google", id: "gemini-3.8-flash-low" }]]);
-    expect(await registry.invoke("tau.antigravity", "status")).toMatchObject({ installed: true, source: "override", signedIn: false });
+    expect(await registry.invoke("tau.antigravity", "status")).toMatchObject({ installed: true, source: "override", signedIn: true });
+  });
+
+  it("allows reading a thread but never sends through an undeclared CLI login or an old live session", async () => {
+    const { backends, openSession, connected, signIn } = await harness(true);
+    const backend = await backends[0]!.open("saved", "/repo", { resume: true }, { projectName: "repo", permissionLevel: () => "full", onMessage: () => undefined, onEvent: () => undefined } as never);
+    try {
+      await expect(backend.prompt({ text: "blocked", delivery: "prompt" })).rejects.toThrow("Sign in to Antigravity");
+      expect(openSession).not.toHaveBeenCalled();
+      expect(connected).toEqual([]);
+      const token = await signIn();
+      await backend.prompt({ text: "allowed", delivery: "prompt" });
+      await rm(token);
+      await expect(backend.prompt({ text: "blocked again", delivery: "prompt" })).rejects.toThrow("Sign in to Antigravity");
+      expect(openSession).toHaveBeenCalledTimes(1);
+    } finally { await backend.dispose(); }
+  });
+
+  it("stops reusing a rejected Google login and revokes plan checks even if the CLI left a file", async () => {
+    const { backends, registry, signIn, openSession } = await harness(true);
+    const file = await signIn();
+    await registry.invoke("tau.antigravity", "set-limits", { enabled: true });
+    const session = await openSession();
+    openSession.mockClear().mockResolvedValueOnce({
+      ...session, newSession: async () => { throw new AcpRequestError("session/new", -32000, "Authentication required."); },
+    });
+    const backend = await backends[0]!.open("expired", "/repo", { resume: false }, { projectName: "repo", permissionLevel: () => "full", onMessage: () => undefined, onEvent: () => undefined } as never);
+    try {
+      await expect(backend.prompt({ text: "go", delivery: "prompt" })).rejects.toThrow("Sign in to Antigravity again");
+      expect(existsSync(file)).toBe(true);
+      await expect(registry.invoke("tau.antigravity", "status")).resolves.toMatchObject({ signedIn: false, limitsEnabled: false });
+      await expect(backend.prompt({ text: "again", delivery: "prompt" })).rejects.toThrow("Sign in to Antigravity");
+      expect(openSession).toHaveBeenCalledTimes(1);
+    } finally { await backend.dispose(); }
   });
 
   it("starts a thread's session with the user's MCP servers and Tau's, and a sign-out with none of Tau's", async () => {
-    const { backends, openSession, connected, registry } = await harness(true);
+    const { backends, openSession, connected, registry, signIn } = await harness(true);
+    await signIn();
     const backend = await backends[0]!.open("thread-1", "/repo", { resume: false }, { projectName: "repo", permissionLevel: () => "full", onMessage: () => undefined, onEvent: () => undefined, ask: async () => ({ cancelled: true }) });
     await backend.prompt({ text: "hi", delivery: "prompt" });
     expect(connected).toEqual([{ sessionId: "thread-1", cwd: "/repo", nativeCapabilities: ["background-work"] }]);
@@ -132,7 +171,8 @@ describe("Antigravity host half", () => {
   });
 
   it("keeps the account's models for the next start, and reports the user's MCP servers and the release it can install", async () => {
-    const { backends, registry, geminiDir } = await harness(true);
+    const { backends, registry, geminiDir, signIn } = await harness(true);
+    await signIn();
     const thread = { projectName: "repo", permissionLevel: () => "full" as const, onMessage: () => undefined, onEvent: () => undefined, ask: async () => ({ cancelled: true as const }) };
     const backend = await backends[0]!.open("thread-1", "/repo", { resume: false }, thread);
     await backend.prompt({ text: "hi", delivery: "prompt" });
@@ -144,7 +184,7 @@ describe("Antigravity host half", () => {
     const status = await registry.invoke("tau.antigravity", "status") as { mcpServers: string[]; models: number; available: string };
     expect(status.mcpServers).toEqual(["pencil"]);
     expect(status.models).toBe(1);
-    expect(status.available).toMatch(/^agy_acp_server_/u);
+    expect(status.available).toMatch(/^1\.5\./u);
     expect(existsSync(join(geminiDir, "config", "skills"))).toBe(true);
   });
 
@@ -203,8 +243,10 @@ describe("Antigravity host half", () => {
     await mkdir(join(token, ".."), { recursive: true });
     await writeFile(token, "{}");
     await expect(backends[0]!.newThreadCatalog!()).resolves.toEqual({ models: [], thinkingLevels: {}, note: "Antigravity names its models once a thread has started; choose one then." });
-    const backend = await backends[0]!.open("agy-thread", directory, { resume: false }, { projectName: "repo", permissionLevel: () => "full", onMessage: () => undefined, onEvent: () => undefined, ask: async () => ({ cancelled: true }) } as never);
+    const onCatalogChanged = vi.fn();
+    const backend = await backends[0]!.open("agy-thread", directory, { resume: false }, { projectName: "repo", onCatalogChanged, permissionLevel: () => "full", onMessage: () => undefined, onEvent: () => undefined, ask: async () => ({ cancelled: true }) } as never);
     await backend.prompt({ text: "Reply with one word.", delivery: "prompt" }).catch(() => undefined);
+    await vi.waitFor(() => expect(onCatalogChanged).toHaveBeenCalledTimes(1));
     await backend.dispose();
     await expect(backends[0]!.newThreadCatalog!()).resolves.toEqual({ models: [{ provider: "google", id: "gemini-3.8-flash-low", name: "Gemini 3.8 Flash (Low)" }], thinkingLevels: {} });
     await rm(token);

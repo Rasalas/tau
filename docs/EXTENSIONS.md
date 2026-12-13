@@ -3120,7 +3120,14 @@ session. The draft's choice arrives as `NewThreadConfiguration` —
 thread's `catalogWrite` right after `open`, before the first prompt. Codex
 answers from `model/list` (cached per instance) and the instance home's
 `config.toml`, the Agent SDK runtime from its cached probe, Antigravity from
-the models its last session named.
+the models and per-model thinking levels its sessions have reported.
+
+A manual refresh calls `newThreadCatalog({ fresh: true })`. Backends can
+use this hint to bypass their own probe caches. A backend that learns
+about new choices during a turn can call `context.onCatalogChanged?.()`
+on its `HostBackendOpenContext` after updating its cache. This asks the host
+to refresh drafts and the active picker. A thread that has closed cannot
+trigger this update.
 
 Since API 1.12.0 the host keeps that answer instead of asking per draft
 (`src/main/runtime-catalogs.ts`). It holds every runtime's catalog, Pi's
@@ -3128,8 +3135,9 @@ included, in memory and in `<userData>/runtime-catalogs.json`; after
 start-up it asks, one runtime at a time, those whose answer is missing or
 half a day old, and a client that opens a picker gets what is held at once
 while the host asks again, behind the answer, any runtime last asked ten
-minutes ago or more. `newThreadCatalog` may therefore start the program; it
-is never asked twice at once and gives up after 30 s. A catalog reaches every
+minutes ago or more. Online hosts also revalidate older catalogs in the
+background every hour. `newThreadCatalog` may therefore start the program.
+The host shares concurrent requests and stops waiting after 30 seconds. A catalog reaches every
 client as a `runtime-catalog` event only when it changed, and the
 `runtime-catalogs` method answers only the catalogs a client does not hold
 (it names what it holds by `checkedAt`, which an unchanged answer keeps).
@@ -3137,10 +3145,15 @@ client as a `runtime-catalog` event only when it changed, and the
 A model in the answer (`HostCatalogModel`) may say more than its name:
 `billing` (`subscription`, `api-key`, `free`, `local`), `price` (USD per
 million tokens: `input`, `output`, `cacheRead`, `cacheWrite`),
-`contextWindow`, `maxOutput`, `images`, `reasoning` and `releasedAt` (new in
-API 1.12.0, `YYYY-MM-DD`; the host fills it from models.dev's release dates,
-which it keeps from the catalog it fetches for Pi). Whatever it leaves out
-the host fills from Pi's model data when Pi knows the model — the same
+`contextWindow`, `maxOutput`, `images`, `reasoning`, `deprecated` and
+`releasedAt` (a UTC day in `YYYY-MM-DD` or a month in `YYYY-MM`). A runtime
+can name a successor in `upgrade` using its model ID on the same provider.
+The host checks that the target is offered and compatible, and can infer
+a successor from a new version of the same model series. The host records
+`availableSince` in Unix milliseconds for new IDs added after the initial
+catalog. This field describes availability and never supplies a publication
+date. The host fills missing details from models.dev and Pi when known,
+using the same
 provider and id first, then any provider that prices the id — so a
 subscription offering still carries the price the model has over its API.
 `apiModelId` names the id to look up when `id` is an alias (the Agent SDK
@@ -3431,8 +3444,8 @@ A runtime's login, or a Pi provider's, starts on its entry in Settings → Runti
 Onboarding) instead of in a terminal the user has to find. The flow is the
 program's own; Tau shows where it stands and answers what it asks, and never
 keeps a credential: Codex keeps its login in its home, the Agent SDK
-runtime's CLI in its configuration, Antigravity's agent its Google token in
-Tau's profile folder for it, Pi in its `auth.json`, and a key that only lives
+runtime's CLI in its configuration, Antigravity's CLI in its profile or the
+system keyring, Pi in its `auth.json`, and a key that only lives
 in the user's environment stays there.
 
 The vocabulary is `src/shared/sign-in.ts`, on `tau` and `tau/host-extension`
@@ -3505,14 +3518,17 @@ key handed to the CLI) or with `codex login` in a terminal, and signs out
 with `account/logout`; the Agent SDK runtime runs its CLI's `auth login`
 (for a plan or a Console account) for the instance's home in a terminal, reads
 the result with `auth status --json` and signs out with `auth logout`;
-Antigravity offers its agent's four methods (a Google account or Gemini
-Enterprise in the browser, a Gemini API key, Agent Platform) through ACP's
-`authenticate`, keeps the choice and the Google Cloud project in its state
-folder, passes the chosen method's variable from the user's environment to
-the agent and nothing else, and takes the address of the page Google sent
-the browser back to when that page could not load — it must name the
-agent's own loopback listener and the sign-in's state, and the host hands it
-on. Pi Providers (`kits/pi-providers/`) is Pi's card: every provider Pi
+Antigravity runs `agy acp --login` for Google sign-in. The host checks
+the Google authorization URL, asks for a one-time code and passes it to
+the CLI on stdin. A pasted callback must match the Antigravity redirect
+and the state of this sign-in. The CLI handles the exchange and storage.
+The other methods are a Gemini API key and Agent Platform through
+ACP `authenticate`. Tau records the chosen method and Cloud project in
+the kit's state directory. Only the selected method's credential variables
+are passed to the agent. With the user's opt-in, `tau.usage` can ask
+Antigravity for `usage-limits` through `agy usage --json`. A login change
+or explicit refusal clears that opt-in.
+Pi Providers (`kits/pi-providers/`) is Pi's card: every provider Pi
 knows, what reaches it now, and Pi's own login per provider.
 
 `services.modelAuth` (`runtime:extend`, in-process only; absent on an older
@@ -3587,9 +3603,8 @@ never in `mcpServers` (the SDK would put that on the command line, where every
 local user reads the token; a failure or no answer within 90 s is a warning
 notice naming the server, and the thread runs without Tau's tools),
 Antigravity as an ACP `http` server on
-`session/new` and `session/resume` (agy_acp_server 1.1.1 announces
-`mcpCapabilities: { http: true, sse: true }`; an agent that does not announce a
-transport is not sent servers of it), OpenCode as a `remote` entry laid over
+`session/new` and `session/resume` (`agy acp` 1.5.29 announces HTTP support.
+Tau only sends servers with a transport the agent advertises), OpenCode as a `remote` entry laid over
 the user's config through `OPENCODE_CONFIG_CONTENT` of the server Tau starts
 for the thread (a server the user runs and names by URL gets none), Cursor as
 an ACP `http` server on `session/new` and `session/load` (sent without the

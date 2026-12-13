@@ -36,7 +36,7 @@ const INDEX_FILE = "manifest.json";
 const watch = process.argv.includes("--watch");
 
 const { MANIFEST_FILE, bundleHostExtension, bundlePiExtension, linkSourceMap, parseExtensionManifest } = await import(pathToFileURL(join(MAIN, "extension-packages.js")).href);
-const { bundleDesktopExtension } = await import(pathToFileURL(join(MAIN, "desktop-extensions.js")).href);
+const { bundleKitDesktopExtension } = await import(pathToFileURL(join(MAIN, "desktop-extensions.js")).href);
 const { SHARED_MODULE_PACKAGES } = await import(pathToFileURL(join(ROOT, "dist-electron/shared/shared-modules.js")).href);
 
 /**
@@ -143,7 +143,7 @@ async function buildKits() {
       }
     }
     if (desktopEntry) {
-      await writeLinkedBundle(`${manifest.id}/desktop.js`, await bundleDesktopExtension(desktopEntry, { sharedExports }));
+      await writeLinkedBundle(`${manifest.id}/desktop.js`, await bundleKitDesktopExtension(desktopEntry, { sharedExports }));
       shippedManifest.desktop = "./desktop.js";
     }
     if (stylesEntry) {

@@ -20,12 +20,14 @@ vi.mock("tau", async (original) => ({
 }));
 vi.mock("@xterm/xterm", () => ({
   Terminal: class {
-    options = {};
+    constructor(readonly options: { allowProposedApi?: boolean }) {}
     cols = 80;
     rows = 24;
     buffer = { active: { type: "normal", getLine: () => undefined } };
     modes = { get mouseTrackingMode() { return drag.tracking; } };
-    loadAddon() {}
+    loadAddon(addon: object) {
+      if ("findNext" in addon && !this.options.allowProposedApi) throw new Error("xterm decorations require allowProposedApi");
+    }
     open(element: HTMLElement) {
       // Like xterm: a screen element, and a document listener that reads the pointer.
       element.append(Object.assign(document.createElement("div"), { className: "xterm-screen" }));
@@ -39,6 +41,7 @@ vi.mock("@xterm/xterm", () => ({
     onSelectionChange() { return { dispose() {} }; }
     registerLinkProvider() { return { dispose() {} }; }
     attachCustomKeyEventHandler(handler: (event: KeyboardEvent) => boolean) { keyHandlers.push(handler); }
+    clearSelection() { calls.push("clear"); }
     selectAll() { calls.push("selectAll"); }
     scrollToTop() { calls.push("scrollToTop"); }
     scrollToBottom() { calls.push("scrollToBottom"); }
@@ -46,6 +49,16 @@ vi.mock("@xterm/xterm", () => ({
     focus() { calls.push("focus"); }
     getSelection() { return "picked"; }
     dispose() { this.stopSeeing(); }
+  },
+}));
+vi.mock("@xterm/addon-search", () => ({
+  SearchAddon: class {
+    report = (_event: unknown) => {};
+    onDidChangeResults(report: (event: unknown) => void) { this.report = report; }
+    findNext(query: string) { calls.push(`next:${query}`); this.report({ resultCount: 3, resultIndex: 0 }); }
+    findPrevious(query: string) { calls.push(`previous:${query}`); }
+    clearDecorations() { calls.push("clearDecorations"); }
+    dispose() { calls.push("disposeSearch"); }
   },
 }));
 vi.mock("@xterm/addon-fit", () => ({ FitAddon: class { fit() {} } }));
@@ -139,13 +152,31 @@ describe("a terminal's own navigation", () => {
     expect(plain.defaultPrevented).toBe(false);
   });
 
+  it("searches only this terminal, steps in either direction and returns focus on Escape", async () => {
+    const { view, handler } = await mounted();
+    const open = chord({ key: "F", ctrlKey: true, shiftKey: true });
+    act(() => { expect(handler(open)).toBe(false); });
+    expect(open.defaultPrevented).toBe(true);
+    const field = await view.findByRole("textbox", { name: "Find in terminal" });
+    await waitFor(() => expect(calls).toContain("next:picked"));
+    expect(view.getByRole("status").textContent).toBe("1 / 3");
+    fireEvent.change(field, { target: { value: "error" } });
+    fireEvent.keyDown(field, { key: "Enter", shiftKey: true });
+    expect(calls.slice(-2)).toEqual(["next:error", "previous:error"]);
+    fireEvent.keyDown(field, { key: "Escape" });
+    expect(view.queryByRole("search")).toBeNull();
+    expect(calls).toContain("focus");
+    expect(calls).toContain("disposeSearch");
+    expect(writes).toEqual(["old"]);
+  });
+
   it("opens the native menu on a right-click and carries out the choice", async () => {
     const { view, show } = await mounted("scroll-to-bottom");
     fireEvent.contextMenu(view.container.querySelector(".terminal-view")!);
     await waitFor(() => expect(calls).toContain("scrollToBottom"));
     expect(show).toHaveBeenCalledTimes(1);
     const sections = show.mock.calls[0]![1] as Array<{ items: Array<{ id: string }> }>;
-    expect(sections.map((section) => section.items.map((item) => item.id))).toEqual([["copy", "paste"], ["select-all", "scroll-to-bottom"]]);
+    expect(sections.map((section) => section.items.map((item) => item.id))).toEqual([["copy", "paste"], ["select-all", "find", "scroll-to-bottom"]]);
     expect(calls).toContain("focus");
   });
 
