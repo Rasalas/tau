@@ -26,7 +26,7 @@
     "tau-native": "file:plugins/tau-native"
   },
   "devDependencies": {
-    "@capacitor/cli": "^8.5.2",
+    "@capacitor/cli": "^8.7.1",
     "@types/node": "^22.20.5"
   },
   "overrides": {
