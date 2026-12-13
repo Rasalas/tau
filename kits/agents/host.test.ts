@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -594,10 +594,14 @@ describe("Agents Kit", () => {
     expect(state.links).toEqual([expect.objectContaining({ threadId: "child-1", parentThreadId: "parent", status: "running" })]);
   });
 
-  it("gives a child its own worktree, reports what it changed, and applies it back", async () => {
-    // A real folder, because creating a worktree really does make its parent.
-    const root = await mkdtemp(join(tmpdir(), "tau-agent-host-"));
+  it("gives a child its own worktree, reports what it changed, and applies it back", async ({ onTestFinished }) => {
+    const root = await realpath(await mkdtemp(join(tmpdir(), "tau-agent-host-")));
+    onTestFinished(() => rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 }));
     const project = join(root, "project");
+    // Apply inspects each checkout's own Git directory for operations in progress.
+    const parentGit = join(project, ".git");
+    const childGit = join(parentGit, "worktrees", "child");
+    await mkdir(childGit, { recursive: true });
     const calls: string[][] = [];
     const runGit: AgentGitRunner = async (cwd, args) => {
       calls.push([cwd, ...args]);
@@ -607,7 +611,8 @@ describe("Agents Kit", () => {
       if (command.startsWith("config --get branch.") && command.endsWith(".tau-review-target")) return "";
       if (command.startsWith("rev-parse --is-inside-work-tree")) return "true\n";
       if (command.startsWith("rev-parse --verify HEAD")) return "headcommit\n";
-      if (command.startsWith("rev-parse --path-format=absolute")) return `${project}/.git\n`;
+      if (command.startsWith("rev-parse --path-format=absolute")) return `${parentGit}\n`;
+      if (command === "rev-parse --absolute-git-dir --show-ref-format") return `${cwd === project ? parentGit : childGit}\nfiles\n`;
       if (command === "rev-parse --show-toplevel") return `${project}\n`;
       if (command === "rev-parse headcommit^{tree}") return "headtree\n";
       if (command.startsWith("commit-tree")) return "snapshotcommit\n";
@@ -620,6 +625,7 @@ describe("Agents Kit", () => {
       return "";
     };
     const bench = await activated({ runGit });
+    bench.setProject(project);
     const parent = bench.runtime("parent", project);
 
     const spawned = await parent.call("tau_spawn_thread", { prompt: "Write the answer" }) as { threadId: string; branch: string; workspace: string };
@@ -641,13 +647,19 @@ describe("Agents Kit", () => {
     expect(status.workspace?.branch).toBe(spawned.branch);
     expect(status.workspace?.changes).toMatchObject({ files: 1, added: 3, removed: 1, uncommitted: 1 });
 
+    for (const dir of [parentGit, childGit]) {
+      const lock = join(dir, "index.lock");
+      await writeFile(lock, "");
+      await expect(parent.call("tau_apply_thread_changes", { threadId: spawned.threadId })).rejects.toThrow(/write to the index is in progress/u);
+      expect(calls.some(([, command]) => command === "apply" || command === "branch")).toBe(false);
+      await rm(lock);
+    }
     const applied = await parent.call("tau_apply_thread_changes", { threadId: spawned.threadId }) as { detail: string };
     expect(applied.detail).toContain("Applied 1 file");
     expect(calls.some(([cwd, ...args]) => cwd === project && args.join(" ").startsWith("apply --binary"))).toBe(true);
     expect(calls.some(([, ...args]) => args.join(" ") === `branch -D ${spawned.branch}`)).toBe(true);
     // Its worktree is gone, so there is nothing left to take.
     await expect(parent.call("tau_apply_thread_changes", { threadId: spawned.threadId })).rejects.toThrow(/already applied/u);
-    await rm(root, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   });
 
   it.each(["child branch", "detached child", "parent branch", "parent branch with patch"])("keeps the child's work when Apply refuses a changed %s", async (scenario) => {
