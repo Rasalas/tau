@@ -114,6 +114,14 @@ describe("the release workflow", () => {
     expect(JOBS.play).toMatch(/if \[ -z "\$\{PLAY_SERVICE_ACCOUNT_JSON:-\}" \]; then\n\s+echo "::notice::[^\n]*"\n\s+exit 0/u);
   });
 
+  it("uses Xcode 27 for iOS and checks the device SDK before building", () => {
+    expect(JOBS.ios).toContain("runs-on: xcode-27\n");
+    expect(JOBS.ios).toMatch(/^ {6}DEVELOPER_DIR: \/Applications\/Xcode_27\.\d+\.app\/Contents\/Developer$/mu);
+    const beforeSync = JOBS.ios.split("npx cap sync ios")[0];
+    expect(beforeSync).toContain("xcrun --sdk iphoneos --show-sdk-version");
+    expect(beforeSync).toMatch(/if \[\[ "\$sdk" != 27\.\* \]\]; then\n[^\n]*\n\s+exit 1/u);
+  });
+
   it("uploads releases and nightlies to TestFlight, numbered from the run", () => {
     expect(JOBS.ios).toContain("UPLOAD: ${{ needs.gate.outputs.nightly == 'true' || startsWith(github.ref, 'refs/tags/v') || inputs.publish == true }}");
     expect(JOBS.ios).toContain('mobile-version.mjs ios-build --run "$RUN_NUMBER"');
