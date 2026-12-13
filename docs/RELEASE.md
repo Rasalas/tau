@@ -768,7 +768,7 @@ needs Apple's processing and configured tester access before a build appears.
 
 | | Android | iOS |
 |---|---|---|
-| job | `android` (`ubuntu-24.04`, the image's JDK 21) | `ios` (`macos-26`, Xcode 26.6) |
+| job | `android` (`ubuntu-24.04`, the image's JDK 21) | `ios` (`xcode-27`, Xcode 27.2) |
 | starts | with the desktop builds | after `preflight` and `verify` (when that runs) |
 | signed with | the upload key (`ANDROID_UPLOAD_KEYSTORE`) | automatic signing through the App Store Connect key |
 | goes to | the release (APK) and Play's internal testing (App Bundle, `play` job) | TestFlight |
@@ -840,6 +840,12 @@ read -rs TAU_ANDROID_KEYSTORE_PASSWORD && export TAU_ANDROID_KEYSTORE_PASSWORD
 ```
 
 ### iOS
+
+The iOS job selects Xcode 27.2 through `DEVELOPER_DIR` on GitHub's
+[`xcode-27` runner](https://github.com/actions/runner-images/blob/main/images/macos/xcode-27-arm64-Readme.md).
+It checks the device SDK before building. [Apple requires the iOS 27 SDK
+or later](https://developer.apple.com/app-store/submitting/) for uploads
+starting in April 2027. The app and its widgets keep iOS 17 as their deployment target.
 
 `ios` archives the app with the App Store Connect key that also notarizes the
 Mac apps (`APPLE_API_KEY_P8`, `APPLE_API_KEY_ID`, `APPLE_API_ISSUER`), for team
@@ -1086,9 +1092,9 @@ host would refuse. How to rotate the key: [host-updates.md](host-updates.md#rota
 
 ## Runners and environments
 
-Every workflow runs on GitHub-hosted runners, pinned to an image
-(`ubuntu-24.04`, `macos-26` with Xcode 26.6 selected, `windows-2025`), so a
-moving `-latest` label cannot change a release under it. Actions are pinned
+Every workflow runs on GitHub-hosted runners pinned to an image. The Mac
+desktop builds use `macos-26` with Xcode 26.6 for Icon Composer. The iOS
+job uses `xcode-27` with Xcode 27.2 for TestFlight. Actions are pinned
 to a full commit SHA with the version in a comment; the repository requires
 that. No workflow uses `pull_request_target` or `workflow_run`, and every
 checkout except the release gate's drops its credentials, so a pull request

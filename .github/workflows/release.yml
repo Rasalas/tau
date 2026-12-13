@@ -511,13 +511,24 @@ jobs:
   ios:
     needs: [gate, preflight, verify]
     if: ${{ !cancelled() && needs.gate.outputs.build == 'true' && needs.preflight.result == 'success' && (needs.verify.result == 'success' || needs.verify.result == 'skipped') }}
-    runs-on: macos-26
+    runs-on: xcode-27
     environment: ${{ needs.gate.outputs.environment }}
     timeout-minutes: 45
     env:
       # 0 leaves TauWidgets and the App Group out; 1 needs IOS_WIDGET_PROFILE too (K163, K164).
       TAU_IOS_WIDGETS: "1"
+      # Use the same toolchain for Capacitor sync, the app, widgets and export.
+      DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
     steps:
+      - name: Check Xcode and the iOS SDK
+        run: |
+          xcodebuild -version
+          sdk="$(xcrun --sdk iphoneos --show-sdk-version)"
+          echo "iOS SDK $sdk"
+          if [[ "$sdk" != 27.* ]]; then
+            echo "::error::Expected the iOS 27 SDK, found $sdk."
+            exit 1
+          fi
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
         with:
           persist-credentials: false
@@ -528,10 +539,6 @@ jobs:
           cache-dependency-path: |
             package-lock.json
             mobile/package-lock.json
-      - name: Select Xcode
-        run: |
-          sudo xcode-select -s /Applications/Xcode_26.6.app
-          xcodebuild -version
       - run: npm ci
         env:
           ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
