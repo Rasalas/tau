@@ -158,6 +158,10 @@ const CORE_MODULE_ALLOWLIST = new Set<string>([
   "./prompt-attachments.js",   "./prompt-cache.js",   "./prompt-preparation.js",   "./resource-discovery-cache.js",
   "./request-receipts.js", // Runtime-neutral admission results for repeated client submissions.
   "./runtime-adapters.js",   "./runtime-catalogs.js",   "./runtime-tool-updates.js",   "./cli-install.js",   "./model-catalog.js",   "./runtime-prewarm.js",   "./runtime-resource-cache.js",
+  // The host refreshes shared model metadata and suggests compatible upgrades across runtimes.
+  "./catalog-text.js", "./model-directory.js", "./model-updates.js", "./model-successors.js",
+  // The bundled Pi runtime can discover models from verified release data.
+  "./pi-package-catalog.js", "./pi-release-data.js",
   "./runtime-instance-settings.js",   "./runtime-types.js",
   // Which runtimes may start work in a folder: the host's one gate (ADR 0033).
   "./runtime-gate.js",   "./runtime-versions.js",   "./self-signed-certificate.js",   "./session-entries.js",   "./session-events.js",
@@ -219,6 +223,7 @@ const CORE_ALLOWED_PACKAGES = new Set([
   "electron",
   "electron-updater",
   "esbuild",
+  "tar", // Read provider JSON from a verified Pi archive in memory.
   "ws",
 ]);
 
